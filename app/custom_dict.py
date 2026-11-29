@@ -14,6 +14,10 @@ _DEF_KEYS = ("definition", "english", "en", "英文释义", "定义")
 _PHON_KEYS = ("phonetic", "ipa", "音标", "发音")
 
 
+class ImportCancelled(Exception):
+    """Raised when the user cancels a long-running import."""
+
+
 def _pick(row: dict, keys) -> str:
     for key in keys:
         for k in (key, key.title(), key.upper()):
@@ -138,24 +142,32 @@ def _html_text(raw: str) -> str:
     return re.sub(r"\s+", " ", raw).strip()
 
 
-def _parse_mdx(path: str) -> list[dict]:
+def _parse_mdx(path: str, progress=None, should_cancel=None) -> list[dict]:
     # readmdict is vendored next to main.py; lzo.py is a pure-Python
     # decompressor so LZO-compressed MDX files work without python-lzo.
     from readmdict import MDX
 
     out = []
     mdx = MDX(path)
-    for key, body in mdx.items():
+    try:
+        total = len(mdx)
+    except Exception:
+        total = 0
+    for i, (key, body) in enumerate(mdx.items(), 1):
+        if should_cancel is not None and should_cancel():
+            raise ImportCancelled()
         word = key.decode("utf-8", "replace") if isinstance(key, bytes) else str(key)
         text = body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body)
         text = _html_text(text)
         item = _normalise(word, "", "", text)
         if item:
             out.append(item)
+        if progress is not None and (i % 200 == 0 or i == total):
+            progress(i, total)
     return out
 
 
-def parse_custom_dictionary(path: str) -> list[dict]:
+def parse_custom_dictionary(path: str, progress=None, should_cancel=None) -> list[dict]:
     """Parse a user-provided dictionary file.
 
     Raises ValueError with a user-facing message for unsupported formats.
@@ -167,7 +179,7 @@ def parse_custom_dictionary(path: str) -> list[dict]:
             "MDX 可直接导入；Lingvo 请先导出为 CSV、TSV、JSON 或 TXT。"
         )
     if ext == ".mdx":
-        return _parse_mdx(path)
+        return _parse_mdx(path, progress=progress, should_cancel=should_cancel)
     if ext == ".csv":
         return _parse_csv(path, ",")
     if ext == ".tsv":

@@ -10,13 +10,13 @@ from PySide6.QtCore import QEvent, QObject, QRectF, QRunnable, QSize, QStringLis
 from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QFileDialog, QFrame, QHBoxLayout, QLabel,
-    QLineEdit, QInputDialog, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
+    QLineEdit, QInputDialog, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
     QWidget,
 )
 
 from . import icons
 from .. import custom_format as custom_fmt
-from ..custom_dict import parse_custom_dictionary
+from ..custom_dict import ImportCancelled, parse_custom_dictionary
 from .theme import theme
 from .widgets import (
     Card, Chip, EmptyState, FlowLayout, IconButton, RangeBadge, SearchBox,
@@ -61,6 +61,53 @@ class _FulltextJob(QRunnable):
             self.signals.done.emit(self.token, self.text, data)
         except RuntimeError:
             pass
+
+
+class _CustomImportSignals(QObject):
+    progress = Signal(int, str)
+    done = Signal(int, str)
+    failed = Signal(str)
+    cancelled = Signal()
+
+
+class _CustomImportTask(QRunnable):
+    def __init__(self, path: str, store, source: str, signals: _CustomImportSignals):
+        super().__init__()
+        self.path = path
+        self.store = store
+        self.source = source
+        self.signals = signals
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        try:
+            def on_progress(current, total):
+                pct = int(current * 90 / total) if total else 0
+                self.signals.progress.emit(pct, "正在读取词条 %d/%d" % (current, total))
+
+            self.signals.progress.emit(2, "正在读取词条...")
+            entries = parse_custom_dictionary(
+                self.path,
+                progress=on_progress,
+                should_cancel=lambda: self._cancel,
+            )
+            if self._cancel:
+                self.signals.cancelled.emit()
+                return
+            if not entries:
+                self.signals.failed.emit("文件里没有识别到词条。")
+                return
+            self.signals.progress.emit(92, "正在写入本地词典...")
+            n = self.store.add_custom_entries(entries, self.source)
+            self.signals.progress.emit(100, "完成")
+            self.signals.done.emit(n, self.source)
+        except ImportCancelled:
+            self.signals.cancelled.emit()
+        except Exception as exc:
+            self.signals.failed.emit(str(exc) or exc.__class__.__name__)
 
 
 def scroll_page() -> tuple[QScrollArea, QWidget, QVBoxLayout]:
@@ -2504,22 +2551,54 @@ class SettingsPage(QWidget):
         )
         if not path:
             return
-        try:
-            entries = parse_custom_dictionary(path)
-        except Exception as exc:
-            QMessageBox.warning(self, "导入失败", str(exc))
-            return
-        if not entries:
-            QMessageBox.warning(self, "导入失败", "文件里没有识别到词条。")
-            return
-        n = self.app.store.add_custom_entries(entries, os.path.basename(path))
-        self._refresh_custom_count()
-        QMessageBox.information(
-            self,
-            "导入完成",
-            "已导入 %d 条词条，只保存在本机。\n文件：%s" % (n, os.path.basename(path)),
-        )
-        QTimer.singleShot(0, self.app.window.refresh_settings)
+
+        dialog = QProgressDialog("正在准备导入...", "取消", 0, 100, self)
+        dialog.setWindowTitle("导入本地词典")
+        dialog.setWindowModality(Qt.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.setValue(0)
+
+        signals = _CustomImportSignals(self)
+        task = _CustomImportTask(path, self.app.store, os.path.basename(path), signals)
+        self._import_task = task
+        self._import_dialog = dialog
+
+        def on_progress(value, message):
+            if dialog.isVisible():
+                dialog.setValue(max(0, min(100, value)))
+                dialog.setLabelText(message)
+
+        def cleanup():
+            dialog.close()
+            self._import_task = None
+            self._import_dialog = None
+
+        def on_done(count, source):
+            cleanup()
+            self._refresh_custom_count()
+            QMessageBox.information(
+                self,
+                "导入完成",
+                "已导入 %d 条词条，只保存在本机。\n文件：%s" % (count, source),
+            )
+            QTimer.singleShot(0, self.app.window.refresh_settings)
+
+        def on_failed(message):
+            cleanup()
+            QMessageBox.warning(self, "导入失败", message)
+
+        def on_cancelled():
+            cleanup()
+
+        signals.progress.connect(on_progress)
+        signals.done.connect(on_done)
+        signals.failed.connect(on_failed)
+        signals.cancelled.connect(on_cancelled)
+        dialog.canceled.connect(task.cancel)
+        dialog.show()
+        QThreadPool.globalInstance().start(task)
 
     def _export_custom(self):
         default = os.path.join(
