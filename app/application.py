@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """Application controller: wires the window, ball, bubble, tray and services."""
 from __future__ import annotations
 
@@ -53,6 +53,7 @@ class Application(QObject):
         qapp.setStyleSheet(build_qss(theme))
 
         self.store = Store(config.USER_DB)
+        self._migrate_custom_source_names()
         self.lexicon = Lexicon(config.DICT_DIR)
         self.engine = SearchEngine(self.lexicon, lambda: self.settings, store=self.store)
 
@@ -831,6 +832,19 @@ class Application(QObject):
         self._tray.setIcon(_tray_icon())
 
     # ------------------------------------------------------------------ autostart
+    def _migrate_custom_source_names(self):
+        try:
+            existing = {s.get("source") for s in self.store.custom_sources()}
+            for old, new in (
+                ("moby2.mdx", "Moby 同义词库"),
+                ("moby.mdx", "Moby 同义词库"),
+                ("webster.mdx", "韦氏英语词典（Webster 1913）"),
+                ("牛津双解.mdx", "牛津双解（本地导入）"),
+            ):
+                if old in existing and new not in existing:
+                    self.store.rename_custom_source(old, new)
+        except Exception:
+            log.exception("migrate custom source names")
     def _sync_autostart_flag(self):
         active = self.autostart_active()
         if active != bool(self.settings.get("autostart", False)):

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from . import icons
 from .. import custom_format as custom_fmt
 from .. import online
-from ..custom_dict import ImportCancelled, parse_custom_dictionary
+from ..custom_dict import ImportCancelled, friendly_source, parse_custom_dictionary
 from .theme import theme
 from .widgets import (
     Card, Chip, EmptyState, FlowLayout, IconButton, NoWheelComboBox, RangeBadge, SearchBox,
@@ -2730,7 +2730,7 @@ class SettingsPage(QWidget):
         dialog.setValue(0)
 
         signals = _CustomImportSignals(self)
-        task = _CustomImportTask(path, self.app.store, os.path.basename(path), signals)
+        task = _CustomImportTask(path, self.app.store, friendly_source(os.path.basename(path)), signals)
         self._import_task = task
         self._import_dialog = dialog
 

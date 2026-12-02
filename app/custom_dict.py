@@ -14,6 +14,19 @@ _DEF_KEYS = ("definition", "english", "en", "英文释义", "定义")
 _PHON_KEYS = ("phonetic", "ipa", "音标", "发音")
 
 
+def friendly_source(name: str) -> str:
+    """Turn known raw MDX filenames into readable source names."""
+    raw = (name or "").strip()
+    low = raw.lower()
+    if "moby" in low:
+        return "Moby 同义词库"
+    if "webster" in low:
+        return "韦氏英语词典（Webster 1913）"
+    if raw == "牛津双解.mdx":
+        return "牛津双解（本地导入）"
+    return raw
+
+
 class ImportCancelled(Exception):
     """Raised when the user cancels a long-running import."""
 
