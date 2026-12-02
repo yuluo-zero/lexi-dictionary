@@ -6,8 +6,8 @@ import os
 import re
 import time
 
-from PySide6.QtCore import QEvent, QObject, QRectF, QRunnable, QSize, QStringListModel, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QKeySequence, QPainter, QShortcut
+from PySide6.QtCore import QEvent, QObject, QRectF, QRunnable, QSize, QStringListModel, Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QGuiApplication, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QInputDialog, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from . import icons
 from .. import custom_format as custom_fmt
+from .. import online
 from ..custom_dict import ImportCancelled, parse_custom_dictionary
 from .theme import theme
 from .widgets import (
@@ -106,6 +107,54 @@ class _CustomImportTask(QRunnable):
             self.signals.done.emit(n, self.source)
         except ImportCancelled:
             self.signals.cancelled.emit()
+        except Exception as exc:
+            self.signals.failed.emit(str(exc) or exc.__class__.__name__)
+
+
+class _UpdateSignals(QObject):
+    checked = Signal(dict)
+    downloaded = Signal(str)
+    failed = Signal(str)
+    progress = Signal(int, str)
+
+
+class _UpdateJob(QRunnable):
+    def __init__(self, mode: str, url: str, signals: _UpdateSignals, filename: str = ""):
+        super().__init__()
+        self.mode = mode
+        self.url = url
+        self.signals = signals
+        self.filename = filename
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        try:
+            if self.mode == "check":
+                self.signals.checked.emit(online.latest_release())
+                return
+            import urllib.request
+
+            downloads = os.path.join(os.path.expanduser("~"), "Downloads")
+            os.makedirs(downloads, exist_ok=True)
+            path = os.path.join(downloads, self.filename or "LexiDictionary-Setup.exe")
+
+            def hook(blocks, block_size, total):
+                if total:
+                    pct = int(blocks * block_size * 100 / total)
+                    self.signals.progress.emit(min(99, pct), "正在下载 %d%%" % min(99, pct))
+
+            urllib.request.urlretrieve(self.url, path, hook)
+            if self._cancel:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+                return
+            self.signals.progress.emit(100, "下载完成")
+            self.signals.downloaded.emit(path)
         except Exception as exc:
             self.signals.failed.emit(str(exc) or exc.__class__.__name__)
 
@@ -2102,7 +2151,7 @@ class SettingsPage(QWidget):
         provider.currentIndexChanged.connect(self._provider_changed)
         card.body().addWidget(hline())
         card.body().addWidget(SettingRow(
-            "整句翻译服务", "划选整句时使用的翻译引擎；MyMemory 免费但每日有额度", provider))
+            "整句翻译服务", "首选引擎失败时会自动尝试其他免费服务；MyMemory 每日有额度", provider))
         self.key_row = QWidget()
         key_lay = QHBoxLayout(self.key_row)
         key_lay.setContentsMargins(0, 0, 0, 0)
@@ -2426,8 +2475,27 @@ class SettingsPage(QWidget):
         card = Card()
         card.body().setSpacing(0)
         self.autostart_switch = self._switch("autostart", card, self._autostart_changed)
+        try:
+            active = self.app.autostart_active()
+            if self.autostart_switch.isChecked() != active:
+                self.autostart_switch.blockSignals(True)
+                self.autostart_switch.setChecked(active)
+                self.autostart_switch.blockSignals(False)
+        except Exception:
+            pass
         card.body().addWidget(SettingRow(
             "开机自启", "只写入当前用户的注册表启动项（HKCU），随时可以在这里关掉", self.autostart_switch))
+        card.body().addWidget(hline())
+        card.body().addWidget(SettingRow(
+            "开机自启时显示主窗口",
+            "关闭时静默启动到托盘和悬浮球；开启后开机直接显示主窗口",
+            self._switch("autostart_show_window", card)))
+        card.body().addWidget(hline())
+        update_btn = QPushButton("检查更新")
+        update_btn.setObjectName("chip")
+        update_btn.clicked.connect(self._check_update)
+        card.body().addWidget(SettingRow(
+            "版本更新", "检查 GitHub Releases；不会静默替换正在运行的程序", update_btn))
         card.body().addWidget(hline())
         card.body().addWidget(SettingRow(
             "关闭窗口时最小化到托盘", "关闭主窗口但不退出，悬浮球和划词继续工作",
@@ -2790,6 +2858,106 @@ class SettingsPage(QWidget):
         code = self.sender().itemData(idx)
         self._set("translate_provider", code)
         self.key_row.setVisible(code == "deepl")
+
+    def _check_update(self):
+        if getattr(self, "_update_task", None) is not None:
+            return
+        dlg = QProgressDialog("正在检查更新…", "", 0, 0, self)
+        dlg.setWindowTitle("检查更新")
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setCancelButton(None)
+        dlg.show()
+        signals = _UpdateSignals(self)
+        task = _UpdateJob("check", "", signals)
+        self._update_task = task
+        self._update_dialog = dlg
+
+        def finish():
+            dlg.close()
+            self._update_task = None
+            self._update_dialog = None
+
+        def on_checked(info):
+            finish()
+            latest = (info.get("tag") or "").strip()
+            current = self.app.version
+            def key(v):
+                return tuple(int(x) for x in v.split(".") if x.isdigit())
+            if not latest or key(latest) <= key(current):
+                QMessageBox.information(self, "检查更新", "当前已是最新版本：v%s" % current)
+                return
+            box = QMessageBox(self)
+            box.setWindowTitle("发现新版本")
+            body = (info.get("body") or "").strip()
+            if len(body) > 900:
+                body = body[:900] + "…"
+            box.setText("发现新版本 v%s\n当前版本 v%s" % (latest, current))
+            box.setInformativeText(body)
+            auto = box.addButton("自动更新", QMessageBox.AcceptRole)
+            manual = box.addButton("手动下载", QMessageBox.ActionRole)
+            skip = box.addButton("放弃本次更新", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is manual:
+                QDesktopServices.openUrl(QUrl(info.get("url") or ""))
+            elif box.clickedButton() is auto:
+                self._start_update_download(info)
+            elif box.clickedButton() is skip:
+                pass
+
+        def on_failed(message):
+            finish()
+            QMessageBox.warning(self, "检查更新失败", message)
+
+        signals.checked.connect(on_checked)
+        signals.failed.connect(on_failed)
+        QThreadPool.globalInstance().start(task)
+
+    def _start_update_download(self, info):
+        url = info.get("setup_url") or ""
+        if not url:
+            QDesktopServices.openUrl(QUrl(info.get("url") or ""))
+            return
+        name = url.rsplit("/", 1)[-1] or "LexiDictionary-Setup.exe"
+        dlg = QProgressDialog("正在下载安装包…", "取消", 0, 100, self)
+        dlg.setWindowTitle("自动更新")
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.show()
+        signals = _UpdateSignals(self)
+        task = _UpdateJob("download", url, signals, name)
+        self._update_task = task
+        self._update_dialog = dlg
+
+        def finish():
+            dlg.close()
+            self._update_task = None
+            self._update_dialog = None
+
+        def on_progress(value, message):
+            if dlg.isVisible():
+                dlg.setValue(value)
+                dlg.setLabelText(message)
+
+        def on_done(path):
+            finish()
+            QMessageBox.information(
+                self, "下载完成",
+                "安装包已下载到：\n%s\n\n即将打开安装程序。" % path,
+            )
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+        def on_failed(message):
+            finish()
+            QMessageBox.warning(self, "自动更新失败", message + "\n请改用手动下载。")
+
+        signals.progress.connect(on_progress)
+        signals.downloaded.connect(on_done)
+        signals.failed.connect(on_failed)
+        dlg.canceled.connect(task.cancel)
+        QThreadPool.globalInstance().start(task)
 
     def _autostart_changed(self, on: bool):
         ok, msg = self.app.set_autostart(on)

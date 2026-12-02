@@ -279,7 +279,7 @@ class Bubble(QWidget):
         self.apply_theme()
         self._layout_sentence()
         self._place_near(pos, side)
-        self._timer.start(int(settings_timeout() * 1000))
+        self._timer.start(max(30000, int(settings_timeout() * 1000)))
         self._fade(1.0)
 
     def update_sentence(self, translation: str, source: str = ""):
@@ -494,7 +494,10 @@ class Bubble(QWidget):
 
     def leaveEvent(self, e):
         if not self._expanded:
-            self._timer.start(2600)
+            if self._sentence_mode:
+                self._timer.start(10000)
+            else:
+                self._timer.start(2600)
         super().leaveEvent(e)
 
     def hide_animated(self):

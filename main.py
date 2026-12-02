@@ -76,7 +76,9 @@ def main() -> int:
 
     from app.application import Application
 
-    application = Application(app, start_hidden="--autostart" in sys.argv)
+    autostart = "--autostart" in sys.argv
+    start_hidden = autostart and not config.load_settings().get("autostart_show_window", False)
+    application = Application(app, start_hidden=start_hidden)
     server.newConnection.connect(lambda: (server.nextPendingConnection(), application.show_window()))
 
     if "--search" in sys.argv:

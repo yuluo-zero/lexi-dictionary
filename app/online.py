@@ -307,22 +307,66 @@ def translate(text: str, settings: dict):
     provider = settings.get("translate_provider", "mymemory")
     key = (settings.get("translate_key") or "").strip()
     result = {"source": text, "text": "", "src": src, "tgt": tgt, "provider": provider, "error": ""}
-    try:
-        if provider == "deepl":
-            if not key:
-                raise RuntimeError("请先在设置中填入 DeepL API Key")
-            result["text"] = _deepl(text, src, tgt, key, settings.get("deepl_endpoint") or "https://api-free.deepl.com/v2/translate")
-        elif provider == "google":
-            result["text"] = _google(text, src, tgt)
-        else:
-            result["text"] = _mymemory(text, "zh-CN" if src == "zh" else "en", "en" if src == "zh" else "zh-CN")
-    except Exception as exc:
-        result["error"] = str(exc) or "网络不可用"
+    order = [provider]
+    for p in ("mymemory", "google"):
+        if p not in order:
+            order.append(p)
+    if key and "deepl" not in order:
+        order.append("deepl")
+    errors = []
+    for p in order:
+        try:
+            if p == "deepl":
+                if not key:
+                    continue
+                translated = _deepl(
+                    text, src, tgt, key,
+                    settings.get("deepl_endpoint") or "https://api-free.deepl.com/v2/translate",
+                )
+            elif p == "google":
+                translated = _google(text, src, tgt)
+            else:
+                translated = _mymemory(
+                    text, "zh-CN" if src == "zh" else "en",
+                    "en" if src == "zh" else "zh-CN",
+                )
+            if translated:
+                result["text"] = translated
+                result["provider"] = p
+                result["error"] = ""
+                return result
+            errors.append("%s 没有返回结果" % p)
+        except Exception as exc:
+            errors.append("%s: %s" % (p, str(exc) or "网络不可用"))
+    result["error"] = "；".join(errors) or "翻译服务不可用"
     return result
 
 
 def provider_name(code: str) -> str:
     return {"mymemory": "MyMemory 免费", "google": "Google 免费", "deepl": "DeepL"}.get(code, code)
+
+
+def latest_release():
+    """Return GitHub's latest release info for the update checker."""
+    data = http_json(
+        "https://api.github.com/repos/yuluo-zero/lexi-dictionary/releases/latest",
+        timeout=8.0,
+        headers={"Accept": "application/vnd.github+json"},
+    )
+    assets = data.get("assets") or []
+    setup_url = ""
+    for item in assets:
+        name = item.get("name") or ""
+        if name.startswith("LexiDictionary-Setup-") and name.endswith(".exe"):
+            setup_url = item.get("browser_download_url") or ""
+            break
+    return {
+        "tag": (data.get("tag_name") or "").lstrip("vV"),
+        "name": data.get("name") or "",
+        "url": data.get("html_url") or "",
+        "body": data.get("body") or "",
+        "setup_url": setup_url,
+    }
 
 
 # --------------------------------------------------------------------------- pronunciation
