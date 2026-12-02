@@ -77,7 +77,11 @@ def main() -> int:
     from app.application import Application
 
     autostart = "--autostart" in sys.argv
-    start_hidden = autostart and not config.load_settings().get("autostart_show_window", False)
+    startup_settings = config.load_settings()
+    mode = startup_settings.get("autostart_mode")
+    if not mode:
+        mode = "window" if startup_settings.get("autostart_show_window", False) else "ball"
+    start_hidden = autostart and mode != "window"
     application = Application(app, start_hidden=start_hidden)
     server.newConnection.connect(lambda: (server.nextPendingConnection(), application.show_window()))
 

@@ -70,6 +70,30 @@ def _translate_cache_put(key: str, value: dict):
         _save_translate_cache()
 
 
+def translate_cache_stats():
+    with _translate_cache_lock:
+        _load_translate_cache()
+        count = len(_translate_cache)
+    try:
+        size = os.path.getsize(TRANSLATE_CACHE_FILE)
+    except OSError:
+        size = 0
+    return count, size
+
+
+def clear_translate_cache():
+    global _translate_cache_loaded
+    with _translate_cache_lock:
+        count = len(_translate_cache)
+        _translate_cache.clear()
+        _translate_cache_loaded = True
+        try:
+            os.remove(TRANSLATE_CACHE_FILE)
+        except OSError:
+            pass
+    return count
+
+
 def _cache_get(key: str, ttl: float = 3600):
     with _cache_lock:
         item = _cache.get(key)

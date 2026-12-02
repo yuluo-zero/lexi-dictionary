@@ -10,7 +10,7 @@ from PySide6.QtGui import (
     QColor, QCursor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QAbstractButton, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
+    QAbstractButton, QComboBox, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
     QLayout, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -329,6 +329,16 @@ class SearchBox(QLineEdit):
     def refresh_icons(self):
         self._icon.setPixmap(icons.svg_icon("search", theme["faint"], 20).pixmap(20, 20))
         self._clear.refresh()
+
+
+class NoWheelComboBox(QComboBox):
+    """Combo box that lets the settings page scroll unless the popup is open."""
+
+    def wheelEvent(self, event):
+        if self.view().isVisible():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
 
 
 class Card(QFrame):

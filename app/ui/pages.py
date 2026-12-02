@@ -20,7 +20,7 @@ from .. import online
 from ..custom_dict import ImportCancelled, parse_custom_dictionary
 from .theme import theme
 from .widgets import (
-    Card, Chip, EmptyState, FlowLayout, IconButton, RangeBadge, SearchBox,
+    Card, Chip, EmptyState, FlowLayout, IconButton, NoWheelComboBox, RangeBadge, SearchBox,
     ToggleSwitch, clear_layout, hline, label,
 )
 
@@ -1951,12 +1951,30 @@ class SettingsPage(QWidget):
         super().__init__(parent)
         self.app = app
         self.s = app.settings
+        self.section_widgets = {}
         area, inner, lay = scroll_page()
         self.scroll = area
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(area)
         lay.addWidget(PageHeader("设置", "所有选项都会立即生效"))
+
+        nav_widget = QWidget()
+        nav = FlowLayout(nav_widget, hspacing=6, vspacing=6)
+        for text, target in (
+            ("划词", "划词与悬浮球"),
+            ("词典", "词典与翻译"),
+            ("来源", "词典来源"),
+            ("本地词典", "本地词典"),
+            ("外观", "外观"),
+            ("启动", "启动与系统"),
+            ("数据", "数据"),
+        ):
+            b = QPushButton(text)
+            b.setObjectName("chip")
+            b.clicked.connect(lambda _=False, t=target: self._jump_to_section(t))
+            nav.addWidget(b)
+        lay.addWidget(nav_widget)
 
         # ---- 快速配置（词典分组雏形）
         lay.addWidget(self._section_label("快速配置"))
@@ -2006,14 +2024,14 @@ class SettingsPage(QWidget):
             "恢复剪贴板", "划词后把原来的文字放回剪贴板；如果剪贴板里是图片/文件，会跳过这次划词以免覆盖",
             self._switch("restore_clipboard", card)))
         card.body().addWidget(hline())
-        combo = QComboBox()
+        combo = NoWheelComboBox()
         for sec in (5, 8, 12, 20):
             combo.addItem("%d 秒" % sec, sec)
         combo.setCurrentIndex(max(0, combo.findData(self.s.get("bubble_timeout_s", 8))))
         combo.currentIndexChanged.connect(lambda: self._set("bubble_timeout_s", combo.currentData()))
         card.body().addWidget(SettingRow("气泡停留时间", "鼠标移开后气泡自动消失的时间", combo))
         card.body().addWidget(hline())
-        bubble_src = QComboBox()
+        bubble_src = NoWheelComboBox()
         for code, name in (
             ("auto", "自动：本地 → ECDICT → WordNet"),
             ("local", "仅本地词典"),
@@ -2041,7 +2059,7 @@ class SettingsPage(QWidget):
             bubble_src,
         ))
         card.body().addWidget(hline())
-        bubble_side = QComboBox()
+        bubble_side = NoWheelComboBox()
         for code, name in (
             ("right", "选中文字右侧"),
             ("left", "选中文字左侧"),
@@ -2150,7 +2168,7 @@ class SettingsPage(QWidget):
         card.body().addWidget(SettingRow(
             "全文搜索", "开启后额外搜索释义和例句；关闭时完全保持原来的查词行为",
             self._switch("fulltext_enabled", card)))
-        provider = QComboBox()
+        provider = NoWheelComboBox()
         for code, name in (("mymemory", "MyMemory 免费"), ("google", "Google 免费"), ("deepl", "DeepL（需 Key）")):
             provider.addItem(name, code)
         provider.setCurrentIndex(max(0, provider.findData(self.s.get("translate_provider", "mymemory"))))
@@ -2191,7 +2209,7 @@ class SettingsPage(QWidget):
                 card.body().addWidget(hline())
             card.body().addWidget(SettingRow(title, desc, self._switch(key, card)))
         card.body().addWidget(hline())
-        exam = QComboBox()
+        exam = NoWheelComboBox()
         for code, name in (("", "不限"), ("zk", "中考"), ("gk", "高考"), ("cet4", "四级"),
                            ("cet6", "六级"), ("ky", "考研"), ("toefl", "托福"),
                            ("ielts", "雅思"), ("gre", "GRE")):
@@ -2214,7 +2232,7 @@ class SettingsPage(QWidget):
         mw2.editingFinished.connect(lambda: self._set("mw_learners_key", mw2.text().strip()))
         card.body().addWidget(SettingRow("韦氏 Learner's Key", "dictionaryapi.com 申请；留空不启用", mw2))
         card.body().addWidget(hline())
-        mwv = QComboBox()
+        mwv = NoWheelComboBox()
         for code, name in (("collegiate", "Collegiate"), ("learners", "Learner's")):
             mwv.addItem(name, code)
         mwv.setCurrentIndex(max(0, mwv.findData(self.s.get("mw_variant", "collegiate"))))
@@ -2492,10 +2510,20 @@ class SettingsPage(QWidget):
         card.body().addWidget(SettingRow(
             "开机自启", "只写入当前用户的注册表启动项（HKCU），随时可以在这里关掉", self.autostart_switch))
         card.body().addWidget(hline())
+        autostart_mode = NoWheelComboBox()
+        autostart_mode.addItem("仅悬浮球（托盘保留）", "ball")
+        autostart_mode.addItem("显示主窗口", "window")
+        mode = self.s.get("autostart_mode") or (
+            "window" if self.s.get("autostart_show_window") else "ball"
+        )
+        autostart_mode.setCurrentIndex(max(0, autostart_mode.findData(mode)))
+        autostart_mode.currentIndexChanged.connect(
+            lambda: self._set("autostart_mode", autostart_mode.currentData())
+        )
         card.body().addWidget(SettingRow(
-            "开机自启时显示主窗口",
-            "关闭时静默启动到托盘和悬浮球；开启后开机直接显示主窗口",
-            self._switch("autostart_show_window", card)))
+            "开机自启后",
+            "只显示悬浮球时，不会弹出主窗口；请确保「显示悬浮球」已开启",
+            autostart_mode))
         card.body().addWidget(hline())
         update_btn = QPushButton("检查更新")
         update_btn.setObjectName("chip")
@@ -2524,6 +2552,21 @@ class SettingsPage(QWidget):
         pr.addWidget(open_btn)
         card.body().addWidget(SettingRow("数据目录", "词典、缓存、生词本和设置都保存在这里", path_row))
         card.body().addWidget(hline())
+        count, size = online.translate_cache_stats()
+        self.translate_cache_lb = label(
+            "%d 条 · %.1f KB" % (count, size / 1024.0), "faint"
+        )
+        clear_tr = QPushButton("清理")
+        clear_tr.setObjectName("chip")
+        clear_tr.clicked.connect(self._clear_translate_cache)
+        cache_row = QWidget()
+        cr = QHBoxLayout(cache_row)
+        cr.setContentsMargins(0, 0, 0, 0)
+        cr.setSpacing(8)
+        cr.addWidget(self.translate_cache_lb)
+        cr.addWidget(clear_tr)
+        card.body().addWidget(SettingRow("翻译缓存", "已翻译过的句子，断网时可复用", cache_row))
+        card.body().addWidget(hline())
         clear_tts = QPushButton("清理")
         clear_tts.setObjectName("chip")
         clear_tts.clicked.connect(self._clear_tts)
@@ -2545,8 +2588,14 @@ class SettingsPage(QWidget):
             self._set(key, value)
         QTimer.singleShot(0, self.app.window.refresh_settings)
 
+    def _jump_to_section(self, text: str):
+        w = self.section_widgets.get(text)
+        if w is not None:
+            self.scroll.ensureWidgetVisible(w, 0, 12)
+
     def _section_label(self, text: str) -> QWidget:
         w = QWidget()
+        self.section_widgets[text] = w
         lay = QVBoxLayout(w)
         lay.setContentsMargins(2, 10, 0, 2)
         lay.addWidget(label(text, "section"))
@@ -2973,6 +3022,20 @@ class SettingsPage(QWidget):
             self.autostart_switch.blockSignals(False)
             QMessageBox.warning(self, "开机自启", msg)
 
+    def _clear_translate_cache(self):
+        count, size = online.translate_cache_stats()
+        if count <= 0:
+            QMessageBox.information(self, "翻译缓存", "翻译缓存已经是空的。")
+            return
+        if QMessageBox.question(
+            self, "清理翻译缓存",
+            "确定删除 %d 条翻译缓存吗？\n只影响断网复用，不影响生词本和本地词典。" % count,
+        ) != QMessageBox.Yes:
+            return
+        online.clear_translate_cache()
+        self.translate_cache_lb.setText("0 条 · 0.0 KB")
+        QMessageBox.information(self, "清理完成", "已清理翻译缓存。")
+
     def _clear_tts(self):
         n = self.app.clear_tts_cache()
         QMessageBox.information(self, "清理完成", "已删除 %d 个发音缓存文件。" % n)
@@ -2980,3 +3043,4 @@ class SettingsPage(QWidget):
     def _test_translate(self):
         result = self.app.test_translate()
         QMessageBox.information(self, "翻译测试", result)
+
