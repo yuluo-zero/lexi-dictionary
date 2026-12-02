@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 import urllib.error
@@ -19,6 +20,54 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 
 _cache: dict[str, tuple[float, object]] = {}
 _cache_lock = threading.Lock()
+_translate_cache: dict[str, dict] = {}
+_translate_cache_lock = threading.Lock()
+_translate_cache_loaded = False
+TRANSLATE_CACHE_FILE = os.path.join(config.CACHE_DIR, "translations.json")
+
+
+def _load_translate_cache():
+    global _translate_cache_loaded
+    if _translate_cache_loaded:
+        return
+    _translate_cache_loaded = True
+    try:
+        with open(TRANSLATE_CACHE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            for k, v in data.items():
+                if isinstance(v, dict) and v.get("text"):
+                    _translate_cache[str(k)] = v
+    except (OSError, ValueError):
+        pass
+
+
+def _save_translate_cache():
+    try:
+        os.makedirs(config.CACHE_DIR, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=config.CACHE_DIR, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(_translate_cache, f, ensure_ascii=False)
+        os.replace(tmp, TRANSLATE_CACHE_FILE)
+    except OSError:
+        pass
+
+
+def _translate_cache_get(key: str):
+    with _translate_cache_lock:
+        _load_translate_cache()
+        item = _translate_cache.get(key)
+        return dict(item) if item else None
+
+
+def _translate_cache_put(key: str, value: dict):
+    with _translate_cache_lock:
+        _load_translate_cache()
+        _translate_cache[key] = dict(value)
+        if len(_translate_cache) > 800:
+            for old in list(_translate_cache)[: len(_translate_cache) - 800]:
+                _translate_cache.pop(old, None)
+        _save_translate_cache()
 
 
 def _cache_get(key: str, ttl: float = 3600):
@@ -304,6 +353,11 @@ def translate(text: str, settings: dict):
     if has_cjk(text) and not re.search(r"[\u4e00-\u9fff]", text):
         src = "en"
     tgt = "en" if src == "zh" else "zh"
+    cache_key = "%s|%s|%s" % (src, tgt, text)
+    cached = _translate_cache_get(cache_key)
+    if cached:
+        cached["cached"] = True
+        return cached
     provider = settings.get("translate_provider", "mymemory")
     key = (settings.get("translate_key") or "").strip()
     result = {"source": text, "text": "", "src": src, "tgt": tgt, "provider": provider, "error": ""}
@@ -334,6 +388,7 @@ def translate(text: str, settings: dict):
                 result["text"] = translated
                 result["provider"] = p
                 result["error"] = ""
+                _translate_cache_put(cache_key, result)
                 return result
             errors.append("%s 没有返回结果" % p)
         except Exception as exc:

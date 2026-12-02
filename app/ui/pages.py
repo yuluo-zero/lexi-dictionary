@@ -89,22 +89,28 @@ class _CustomImportTask(QRunnable):
                 pct = int(current * 90 / total) if total else 0
                 self.signals.progress.emit(pct, "正在读取词条 %d/%d" % (current, total))
 
+            count = 0
+            def on_batch(batch):
+                nonlocal count
+                if self._cancel:
+                    raise ImportCancelled()
+                count += self.store.add_custom_entries(batch, self.source)
+
             self.signals.progress.emit(2, "正在读取词条...")
-            entries = parse_custom_dictionary(
+            parse_custom_dictionary(
                 self.path,
                 progress=on_progress,
                 should_cancel=lambda: self._cancel,
+                on_batch=on_batch,
             )
             if self._cancel:
                 self.signals.cancelled.emit()
                 return
-            if not entries:
+            if not count:
                 self.signals.failed.emit("文件里没有识别到词条。")
                 return
-            self.signals.progress.emit(92, "正在写入本地词典...")
-            n = self.store.add_custom_entries(entries, self.source)
             self.signals.progress.emit(100, "完成")
-            self.signals.done.emit(n, self.source)
+            self.signals.done.emit(count, self.source)
         except ImportCancelled:
             self.signals.cancelled.emit()
         except Exception as exc:

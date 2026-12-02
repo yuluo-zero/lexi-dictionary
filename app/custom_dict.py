@@ -142,12 +142,13 @@ def _html_text(raw: str) -> str:
     return re.sub(r"\s+", " ", raw).strip()
 
 
-def _parse_mdx(path: str, progress=None, should_cancel=None) -> list[dict]:
+def _parse_mdx(path: str, progress=None, should_cancel=None, on_batch=None) -> list[dict]:
     # readmdict is vendored next to main.py; lzo.py is a pure-Python
     # decompressor so LZO-compressed MDX files work without python-lzo.
     from readmdict import MDX
 
     out = []
+    batch = []
     mdx = MDX(path)
     try:
         total = len(mdx)
@@ -161,13 +162,22 @@ def _parse_mdx(path: str, progress=None, should_cancel=None) -> list[dict]:
         text = _html_text(text)
         item = _normalise(word, "", "", text)
         if item:
-            out.append(item)
+            if on_batch is None:
+                out.append(item)
+            else:
+                batch.append(item)
+                if len(batch) >= 2000:
+                    on_batch(batch)
+                    batch = []
         if progress is not None and (i % 200 == 0 or i == total):
             progress(i, total)
+    if on_batch is not None:
+        if batch:
+            on_batch(batch)
     return out
 
 
-def parse_custom_dictionary(path: str, progress=None, should_cancel=None) -> list[dict]:
+def parse_custom_dictionary(path: str, progress=None, should_cancel=None, on_batch=None) -> list[dict]:
     """Parse a user-provided dictionary file.
 
     Raises ValueError with a user-facing message for unsupported formats.
@@ -179,13 +189,18 @@ def parse_custom_dictionary(path: str, progress=None, should_cancel=None) -> lis
             "MDX 可直接导入；Lingvo 请先导出为 CSV、TSV、JSON 或 TXT。"
         )
     if ext == ".mdx":
-        return _parse_mdx(path, progress=progress, should_cancel=should_cancel)
+        return _parse_mdx(path, progress=progress, should_cancel=should_cancel, on_batch=on_batch)
     if ext == ".csv":
-        return _parse_csv(path, ",")
-    if ext == ".tsv":
-        return _parse_csv(path, "\t")
-    if ext == ".json":
-        return _parse_json(path)
-    if ext == ".txt":
-        return _parse_txt(path)
-    raise ValueError("只支持 CSV、TSV、JSON、TXT 文件。")
+        entries = _parse_csv(path, ",")
+    elif ext == ".tsv":
+        entries = _parse_csv(path, "\t")
+    elif ext == ".json":
+        entries = _parse_json(path)
+    elif ext == ".txt":
+        entries = _parse_txt(path)
+    else:
+        raise ValueError("只支持 CSV、TSV、JSON、TXT 文件。")
+    if on_batch is not None and entries:
+        on_batch(entries)
+        return []
+    return entries
