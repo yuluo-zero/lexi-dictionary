@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QGuiApplicat
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QInputDialog, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
-    QWidget,
+    QListWidgetItem, QWidget,
 )
 
 from . import icons
@@ -20,7 +20,7 @@ from .. import online
 from ..custom_dict import ImportCancelled, friendly_source, parse_custom_dictionary
 from .theme import theme
 from .widgets import (
-    Card, Chip, EmptyState, FlowLayout, IconButton, NoWheelComboBox, RangeBadge, SearchBox,
+    Card, Chip, EmptyState, FlowLayout, IconButton, NoWheelComboBox, OrderListWidget, RangeBadge, SearchBox,
     ToggleSwitch, clear_layout, hline, label,
 )
 
@@ -2320,22 +2320,15 @@ class SettingsPage(QWidget):
         for k in labels:
             if k not in keys:
                 keys.append(k)
-        for idx, key in enumerate(keys):
-            row_widget = QWidget()
-            rl = QHBoxLayout(row_widget)
-            rl.setContentsMargins(0, 0, 0, 0)
-            rl.setSpacing(6)
-            up = QPushButton("↑")
-            up.setObjectName("chip")
-            up.setFixedWidth(30)
-            up.clicked.connect(lambda _=False, k=key: self._move_source_order(k, -1))
-            rl.addWidget(up)
-            down = QPushButton("↓")
-            down.setObjectName("chip")
-            down.setFixedWidth(30)
-            down.clicked.connect(lambda _=False, k=key: self._move_source_order(k, 1))
-            rl.addWidget(down)
-            order_card.body().addWidget(SettingRow(labels[key], "", row_widget))
+        order_list = OrderListWidget()
+        order_list.setMinimumHeight(190)
+        for key in keys:
+            item = QListWidgetItem(labels[key])
+            item.setData(Qt.UserRole, key)
+            order_list.addItem(item)
+        order_list.order_changed.connect(self._apply_source_order)
+        order_card.body().addWidget(SettingRow(
+            "来源顺序", "拖动调整；从上到下就是结果里的显示顺序", order_list))
         order_card.body().addWidget(hline())
         order_card.body().addWidget(SettingRow(
             "右侧栏固定",
@@ -2648,6 +2641,13 @@ class SettingsPage(QWidget):
         lay.addStretch(1)
 
     # ------------------------------------------------------------------ helpers
+    def _apply_source_order(self, keys):
+        valid = [k for k in keys if k in ("ecdict", "local", "wordnet", "collins", "youdao", "merriam")]
+        if len(valid) != 6:
+            return
+        self._set("source_order", valid)
+        self.app.window.search_page.rerender()
+
     def _reset_selection_defaults(self):
         for key, value in (
             ("selection_enabled", True),

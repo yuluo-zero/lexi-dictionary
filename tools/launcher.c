@@ -6,7 +6,7 @@ static void show_error(const wchar_t *msg) {
 }
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show) {
-    (void)hInst; (void)hPrev; (void)cmdLine; (void)show;
+    (void)hInst; (void)hPrev; (void)show;
 
     wchar_t exe[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
@@ -29,6 +29,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show) {
 
     wchar_t cmd[32768];
     _snwprintf_s(cmd, 32768, _TRUNCATE, L"\"%ls\" \"%ls\"", py, main_py);
+    if (cmdLine && *cmdLine) {
+        size_t used = wcslen(cmd);
+        _snwprintf_s(cmd + used, 32768 - used, _TRUNCATE, L" %ls", cmdLine);
+    }
 
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;

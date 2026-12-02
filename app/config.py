@@ -10,7 +10,7 @@ import threading
 
 APP_NAME = "划词词典"
 APP_EN = "Lexi"
-VERSION = "1.4.9"
+VERSION = "1.5.0"
 
 _lock = threading.RLock()
 
@@ -154,10 +154,14 @@ def exe_path() -> str:
 def startup_command() -> str:
     if is_frozen():
         return '"%s" --autostart' % os.path.abspath(sys.executable)
+    launcher = os.path.join(app_root(), "LexiDictionary.exe")
+    if os.path.exists(launcher):
+        return '"%s" --autostart' % launcher
     pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     runner = pyw if os.path.exists(pyw) else sys.executable
     main = os.path.join(app_root(), "main.py")
     return '"%s" "%s" --autostart' % (runner, main)
+
 
 
 

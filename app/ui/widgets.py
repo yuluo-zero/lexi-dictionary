@@ -10,8 +10,9 @@ from PySide6.QtGui import (
     QColor, QCursor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QAbstractButton, QComboBox, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
-    QLayout, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QAbstractButton, QAbstractItemView, QComboBox, QFrame, QGraphicsDropShadowEffect,
+    QHBoxLayout, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from . import icons
@@ -339,6 +340,33 @@ class NoWheelComboBox(QComboBox):
             super().wheelEvent(event)
         else:
             event.ignore()
+
+
+class OrderListWidget(QListWidget):
+    """Compact drag-to-reorder list used by settings source columns."""
+
+    order_changed = Signal(list)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setDragDropMode(QAbstractItemView.InternalMove)
+        self.setDefaultDropAction(Qt.MoveAction)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.setStyleSheet(
+            "QListWidget{background:transparent;border:none;}"
+            "QListWidget::item{padding:6px 4px;border-bottom:1px solid rgba(128,140,170,.18);}"
+            "QListWidget::item:selected{background:transparent;color:inherit;}"
+        )
+
+    def dropEvent(self, event):
+        super().dropEvent(event)
+        keys = [self.item(i).data(Qt.UserRole) for i in range(self.count())]
+        self.order_changed.emit([k for k in keys if k])
 
 
 class Card(QFrame):
