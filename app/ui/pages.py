@@ -2423,6 +2423,16 @@ class SettingsPage(QWidget):
             custom_row,
         ))
         sources = self.app.store.custom_sources()
+        if len(sources) > 1:
+            local_order = OrderListWidget()
+            local_order.setMinimumHeight(min(220, 34 * len(sources)))
+            for src in sources:
+                item = QListWidgetItem(src.get("source", "本地词库"))
+                item.setData(Qt.UserRole, src.get("source", "本地词库"))
+                local_order.addItem(item)
+            local_order.order_changed.connect(self._apply_custom_source_order)
+            card.body().addWidget(SettingRow(
+                "本地词典顺序", "拖动排序；从上到下就是结果里的显示顺序", local_order))
         for src in sources:
             card.body().addWidget(hline())
             name = src.get("source", "本地词库")
@@ -2441,16 +2451,6 @@ class SettingsPage(QWidget):
                 lambda v, lb=state_lb: lb.setText("启用" if v else "关闭")
             )
             cl.addWidget(state_lb)
-            up_btn = QPushButton("↑")
-            up_btn.setObjectName("chip")
-            up_btn.setFixedWidth(30)
-            up_btn.clicked.connect(lambda _=False, n=name: self._move_custom_source(n, -1))
-            cl.addWidget(up_btn)
-            down_btn = QPushButton("↓")
-            down_btn.setObjectName("chip")
-            down_btn.setFixedWidth(30)
-            down_btn.clicked.connect(lambda _=False, n=name: self._move_custom_source(n, 1))
-            cl.addWidget(down_btn)
             rename_btn = QPushButton("重命名")
             rename_btn.setObjectName("chip")
             rename_btn.clicked.connect(lambda _=False, n=name: self._rename_custom_source(n))
@@ -2641,6 +2641,16 @@ class SettingsPage(QWidget):
         lay.addStretch(1)
 
     # ------------------------------------------------------------------ helpers
+    def _apply_custom_source_order(self, names):
+        try:
+            current = [s.get("source") for s in self.app.store.custom_sources()]
+            ordered = [n for n in names if n in current]
+            ordered += [n for n in current if n not in ordered]
+            self.app.store.set_custom_source_order(ordered)
+            QTimer.singleShot(0, self.app.window.refresh_settings)
+        except Exception:
+            pass
+
     def _apply_source_order(self, keys):
         valid = [k for k in keys if k in ("ecdict", "local", "wordnet", "collins", "youdao", "merriam")]
         if len(valid) != 6:
@@ -2679,6 +2689,15 @@ class SettingsPage(QWidget):
         q = (text or "").strip()
         if not q:
             return
+        low = q.lower()
+        # Prefer an actual visible setting label/description, not just a section.
+        for lb in self.findChildren(QLabel):
+            try:
+                if lb.isVisible() and low in (lb.text() or "").lower():
+                    self.scroll.ensureWidgetVisible(lb, 0, 36)
+                    return
+            except RuntimeError:
+                continue
         aliases = {
             "悬浮球": "划词与悬浮球", "划词": "划词与悬浮球",
             "小窗": "小窗", "气泡": "小窗",

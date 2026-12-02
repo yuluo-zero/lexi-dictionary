@@ -252,6 +252,15 @@ class Store:
             self.con.commit()
         return True
 
+    def set_custom_source_order(self, sources: list[str]):
+        with self._lock:
+            for order, name in enumerate(sources):
+                self.con.execute(
+                    "UPDATE custom_dict SET sort_order=? WHERE source=?",
+                    (order, name),
+                )
+            self.con.commit()
+
     def set_custom_source_enabled(self, source: str, enabled: bool):
         with self._lock:
             self.con.execute(
