@@ -10,7 +10,7 @@ import threading
 
 APP_NAME = "划词词典"
 APP_EN = "Lexi"
-VERSION = "1.3.2"
+VERSION = "1.4.0"
 
 _lock = threading.RLock()
 
@@ -156,5 +156,6 @@ def startup_command() -> str:
     runner = pyw if os.path.exists(pyw) else sys.executable
     main = os.path.join(app_root(), "main.py")
     return '"%s" "%s" --autostart' % (runner, main)
+
 
 

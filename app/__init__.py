@@ -7,6 +7,7 @@ _VENDOR = os.path.join(os.path.dirname(__file__), "vendor")
 if _VENDOR not in sys.path:
     sys.path.insert(0, _VENDOR)
 
-__version__ = "1.3.2"
+__version__ = "1.4.0"
+
 
 

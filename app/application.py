@@ -72,6 +72,11 @@ class Application(QObject):
         self._bubble_seq = 0
         self._bubble_online_signals = _BubbleOnlineSignals()
         self._bubble_online_signals.done.connect(self._on_bubble_online)
+        self._sentence_seq = 0
+        self._sentence_text = ""
+        self._sentence_done = False
+        self._sentence_signals = _SentenceSignals()
+        self._sentence_signals.done.connect(self._on_sentence_translation)
         self._bubble_expand_seq = 0
         self._bubble_expand_word = ""
         self._bubble_expand_signals = _BubbleExpandSignals()
@@ -464,6 +469,19 @@ class Application(QObject):
         m = self.marker
         if not m.query:
             return
+        if classify(m.query) == "sentence":
+            self._sentence_seq += 1
+            self._sentence_text = m.query
+            self.bubble.show_sentence(
+                m.query,
+                "正在翻译…",
+                m.pos(),
+                source="在线翻译",
+                side=self.settings.get("bubble_side", "right"),
+            )
+            self._start_sentence_translation(m.query)
+            m.hide_marker()
+            return
         self.bubble.show_for(
             m.query, m.title, m.phonetic, m.brief, m.pos(), source=self._bubble_source,
             side=self.settings.get("bubble_side", "right"),
@@ -472,6 +490,35 @@ class Application(QObject):
         if self._bubble_pending_online:
             self._start_bubble_online(m.query)
         m.hide_marker()
+
+    def _start_sentence_translation(self, text: str):
+        self._sentence_done = False
+        seq = self._sentence_seq
+        QTimer.singleShot(15000, lambda: self._sentence_timeout(seq))
+        job = _SentenceJob(text, seq, dict(self.settings), self._sentence_signals)
+        QThreadPool.globalInstance().start(job)
+
+    def _sentence_timeout(self, seq: int):
+        if seq != self._sentence_seq or self._sentence_done:
+            return
+        self.bubble.update_sentence("翻译超时，请重新选中再试。", "在线翻译")
+
+    def _on_sentence_translation(self, seq: int, text: str, data: dict):
+        if seq != self._sentence_seq or text != self._sentence_text:
+            return
+        self._sentence_done = True
+        provider = (data or {}).get("provider") or ""
+        label = {"mymemory": "MyMemory", "google": "Google", "deepl": "DeepL"}.get(
+            provider, "在线翻译"
+        )
+        if (data or {}).get("error"):
+            self.bubble.update_sentence("翻译失败：" + str(data["error"]), label)
+            return
+        translated = (data or {}).get("text") or ""
+        if not translated:
+            self.bubble.update_sentence("翻译服务没有返回结果。", label)
+            return
+        self.bubble.update_sentence(translated, label)
 
     def _start_bubble_online(self, word: str):
         self._bubble_seq += 1
@@ -935,6 +982,30 @@ class _BubbleOnlineJob(QRunnable):
             data = {}
         try:
             self.signals.done.emit(self.seq, self.word, data)
+        except RuntimeError:
+            pass
+
+
+class _SentenceSignals(QObject):
+    done = Signal(int, str, dict)
+
+
+class _SentenceJob(QRunnable):
+    def __init__(self, text: str, seq: int, settings: dict, signals: _SentenceSignals):
+        super().__init__()
+        self.text = text
+        self.seq = seq
+        self.settings = settings
+        self.signals = signals
+
+    def run(self):
+        data = {}
+        try:
+            data = online.translate(self.text, self.settings) or {}
+        except Exception as exc:
+            data = {"error": str(exc) or "翻译服务不可用"}
+        try:
+            self.signals.done.emit(self.seq, self.text, data)
         except RuntimeError:
             pass
 

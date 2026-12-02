@@ -138,6 +138,8 @@ class Bubble(QWidget):
 
         self._word = ""
         self._expanded = False
+        self._sentence_mode = False
+        self._sentence_expanded = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.hide_animated)
@@ -190,6 +192,11 @@ class Bubble(QWidget):
     def show_for(self, query: str, title: str, phonetic: str, brief: str, pos: QPoint,
                  source: str = "", side: str = "right"):
         self._word = query
+        self._sentence_mode = False
+        self._sentence_expanded = False
+        self.speak_btn.show()
+        self.book_btn.show()
+        self.expand_btn.show()
         self.word_lb.setText(title)
         f = QFont("Microsoft YaHei UI" if any("\u4e00" <= ch <= "\u9fff" for ch in title) else "Georgia", 15)
         f.setWeight(QFont.DemiBold)
@@ -247,6 +254,97 @@ class Bubble(QWidget):
         self._pos_anim.setEndValue(QPoint(x, y))
         self._pos_anim.start()
 
+    def show_sentence(self, original: str, translation: str, pos: QPoint,
+                      source: str = "在线翻译", side: str = "right"):
+        self._word = original
+        self._sentence_mode = True
+        self._sentence_expanded = False
+        self._expanded = False
+        self.word_lb.setText("整句翻译")
+        f = QFont("Microsoft YaHei UI", 11)
+        f.setWeight(QFont.DemiBold)
+        self.word_lb.setFont(f)
+        self.ph_lb.hide()
+        self.speak_btn.hide()
+        self.book_btn.hide()
+        self.brief_lb.setText(original or "")
+        self.brief_lb.show()
+        self.source_lb.setText(source or "")
+        self.source_lb.show()
+        self.detail_lb.setText(translation or "正在翻译…")
+        self.detail_scroll.show()
+        self.expand_btn.show()
+        self.expand_btn.setText("展开")
+        self.setFixedWidth(400)
+        self.apply_theme()
+        self._layout_sentence()
+        self._place_near(pos, side)
+        self._timer.start(int(settings_timeout() * 1000))
+        self._fade(1.0)
+
+    def update_sentence(self, translation: str, source: str = ""):
+        if not self._sentence_mode:
+            return
+        self.detail_lb.setText(translation or "翻译没有返回结果。")
+        if source:
+            self.source_lb.setText(source)
+        self._layout_sentence()
+
+    def _layout_sentence(self):
+        self.brief_lb.setFixedWidth(340)
+        self.source_lb.setFixedWidth(340)
+        self.detail_lb.setFixedWidth(340)
+        self.brief_lb.adjustSize()
+        self.detail_lb.adjustSize()
+        screen = QGuiApplication.screenAt(self.pos()) or QGuiApplication.primaryScreen()
+        max_h = 150
+        if screen:
+            max_h = min(150 if not self._sentence_expanded else 380,
+                        int(screen.availableGeometry().height() * 0.55))
+        content_h = self.detail_lb.sizeHint().height() + 10
+        self.detail_scroll.setFixedHeight(max(30, min(content_h, max_h)))
+        try:
+            self.card.layout().activate()
+            self.layout().activate()
+        except Exception:
+            pass
+        self.adjustSize()
+        self._clamp_to_screen()
+
+    def _place_near(self, pos: QPoint, side: str):
+        screen = QGuiApplication.screenAt(pos) or QGuiApplication.primaryScreen()
+        area = screen.availableGeometry()
+        w, h = self.width(), self.height()
+        gap_x, gap_y = 14, 18
+        if side == "left":
+            x, y = pos.x() - w - gap_x, pos.y() + gap_y
+            if x < area.left() + 8:
+                x = pos.x() + gap_x
+        elif side == "above":
+            x, y = pos.x() + gap_x, pos.y() - h - gap_y
+            if y < area.top() + 8:
+                y = pos.y() + gap_y
+        elif side == "below":
+            x, y = pos.x() + gap_x, pos.y() + gap_y
+            if y + h > area.bottom() - 8:
+                y = pos.y() - h - gap_y
+        else:
+            x, y = pos.x() + gap_x, pos.y() + gap_y
+            if x + w > area.right() - 8:
+                x = pos.x() - w - gap_x
+        x = max(area.left() + 8, min(x, area.right() - w - 8))
+        y = max(area.top() + 8, min(y, area.bottom() - h - 8))
+        self.move(x, y)
+        self.setWindowOpacity(0.0)
+        self.show()
+        self.raise_()
+        self._pos_anim = QPropertyAnimation(self, b"pos", self)
+        self._pos_anim.setDuration(140)
+        self._pos_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._pos_anim.setStartValue(QPoint(x, y + 6))
+        self._pos_anim.setEndValue(QPoint(x, y))
+        self._pos_anim.start()
+
     def _fade(self, target: float):
         self._anim = QPropertyAnimation(self, b"windowOpacity", self)
         self._anim.setDuration(130)
@@ -268,6 +366,11 @@ class Bubble(QWidget):
             self.wordbook_requested.emit(self._word, self.ph_lb.text(), self.brief_lb.text())
 
     def _expand_clicked(self):
+        if self._sentence_mode:
+            self._sentence_expanded = not self._sentence_expanded
+            self.expand_btn.setText("收起" if self._sentence_expanded else "展开")
+            self._layout_sentence()
+            return
         if self._expanded:
             self._set_expanded(False)
         elif self._word:
