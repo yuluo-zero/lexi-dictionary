@@ -140,6 +140,7 @@ class Bubble(QWidget):
         self._expanded = False
         self._sentence_mode = False
         self._sentence_expanded = False
+        self._hovered_once = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.hide_animated)
@@ -194,6 +195,7 @@ class Bubble(QWidget):
         self._word = query
         self._sentence_mode = False
         self._sentence_expanded = False
+        self._hovered_once = False
         self.speak_btn.show()
         self.book_btn.show()
         self.expand_btn.show()
@@ -260,6 +262,7 @@ class Bubble(QWidget):
         self._sentence_mode = True
         self._sentence_expanded = False
         self._expanded = False
+        self._hovered_once = False
         self.word_lb.setText("整句翻译")
         f = QFont("Microsoft YaHei UI", 11)
         f.setWeight(QFont.DemiBold)
@@ -489,11 +492,12 @@ class Bubble(QWidget):
         self.move(x, y)
 
     def enterEvent(self, e):
+        self._hovered_once = True
         self._timer.stop()
         super().enterEvent(e)
 
     def leaveEvent(self, e):
-        if not self._expanded:
+        if not self._expanded and self._hovered_once:
             if self._sentence_mode:
                 self._timer.start(10000)
             else:

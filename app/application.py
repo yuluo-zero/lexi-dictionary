@@ -842,7 +842,7 @@ class Application(QObject):
 
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
                 try:
-                    winreg.QueryValueEx(k, config.APP_NAME)
+                    winreg.QueryValueEx(k, "LexiDictionary")
                     return True
                 except FileNotFoundError:
                     return False
@@ -859,12 +859,17 @@ class Application(QObject):
             )
             with key:
                 if enabled:
-                    winreg.SetValueEx(key, config.APP_NAME, 0, winreg.REG_SZ, config.startup_command())
-                else:
                     try:
                         winreg.DeleteValue(key, config.APP_NAME)
                     except FileNotFoundError:
                         pass
+                    winreg.SetValueEx(key, "LexiDictionary", 0, winreg.REG_SZ, config.startup_command())
+                else:
+                    for name in ("LexiDictionary", config.APP_NAME):
+                        try:
+                            winreg.DeleteValue(key, name)
+                        except FileNotFoundError:
+                            pass
             self.settings["autostart"] = enabled
             config.save_settings(self.settings)
             return True, ""
