@@ -669,6 +669,32 @@ class SearchPage(QWidget):
             self._local_open.add(source)
         self._render(keep_scroll=True)
 
+    def _render_thesaurus(self, card, text: str, expanded: bool):
+        words = self._thesaurus_words(text)
+        if not words:
+            return
+        shown = words if expanded else words[:12]
+        holder = QWidget()
+        flow = FlowLayout(holder, hspacing=6, vspacing=6)
+        for word in shown[:300]:
+            flow.addWidget(Chip(word, "accent", "accentSoft"))
+        if expanded and len(words) > 300:
+            flow.addWidget(label("还有 %d 个未显示" % (len(words) - 300), "faint"))
+        if expanded:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            scroll.setMaximumHeight(230)
+            scroll.setWidget(holder)
+            card.body().addWidget(scroll)
+        else:
+            card.body().addWidget(holder)
+            if len(words) > len(shown):
+                card.body().addWidget(
+                    label("还有 %d 个同义词，点「展开」查看" % (len(words) - len(shown)), "faint")
+                )
+
     @staticmethod
     def _custom_display_text(text: str) -> str:
         out = []
@@ -683,6 +709,20 @@ class SearchPage(QWidget):
             if s:
                 out.append(s)
         return "\n".join(out)
+
+    @staticmethod
+    def _is_thesaurus(source: str) -> bool:
+        s = (source or "").lower()
+        return "moby" in s or "thesaurus" in s or "同义" in source
+
+    @classmethod
+    def _thesaurus_words(cls, text: str) -> list[str]:
+        words = []
+        for part in (text or "").replace("；", ",").split(","):
+            w = part.strip(" .;；")
+            if w:
+                words.append(w)
+        return words
 
     @classmethod
     def _custom_preview(cls, text: str, max_lines: int = 4) -> str:
@@ -1015,6 +1055,12 @@ class SearchPage(QWidget):
                 card.body().addLayout(top)
                 if structured:
                     self._render_structured(card, structured, is_open, source)
+                    card.body().addSpacing(6)
+                    continue
+                if self._is_thesaurus(source) and item.get("definition"):
+                    self._render_thesaurus(
+                        card, item.get("definition", ""), is_open
+                    )
                     card.body().addSpacing(6)
                     continue
                 if item.get("translation"):

@@ -842,7 +842,7 @@ class Application(QObject):
 
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
                 try:
-                    winreg.QueryValueEx(k, "LexiDictionaryAutostart")
+                    winreg.QueryValueEx(k, "LexiDictStartup")
                     return True
                 except FileNotFoundError:
                     return False
@@ -863,9 +863,9 @@ class Application(QObject):
                         winreg.DeleteValue(key, config.APP_NAME)
                     except FileNotFoundError:
                         pass
-                    winreg.SetValueEx(key, "LexiDictionaryAutostart", 0, winreg.REG_SZ, config.startup_command())
+                    winreg.SetValueEx(key, "LexiDictStartup", 0, winreg.REG_SZ, config.startup_command())
                 else:
-                    for name in ("LexiDictionaryAutostart", "LexiDictionary", config.APP_NAME):
+                    for name in ("LexiDictStartup", "LexiDictionary", config.APP_NAME):
                         try:
                             winreg.DeleteValue(key, name)
                         except FileNotFoundError:
@@ -1036,4 +1036,5 @@ class _TTSJob(QRunnable):
             self.signals.done.emit(path or "", self.text)
         except RuntimeError:
             pass
+
 
