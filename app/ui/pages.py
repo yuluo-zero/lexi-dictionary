@@ -2009,6 +2009,7 @@ class SettingsPage(QWidget):
         nav = FlowLayout(nav_widget, hspacing=6, vspacing=6)
         for text, target in (
             ("划词", "划词与悬浮球"),
+            ("小窗", "小窗"),
             ("词典", "词典与翻译"),
             ("来源", "词典来源"),
             ("本地词典", "本地词典"),
@@ -2021,6 +2022,11 @@ class SettingsPage(QWidget):
             b.clicked.connect(lambda _=False, t=target: self._jump_to_section(t))
             nav.addWidget(b)
         lay.addWidget(nav_widget)
+        search = QLineEdit()
+        search.setPlaceholderText("搜索设置，按回车跳到相关区块…")
+        search.setClearButtonEnabled(True)
+        search.returnPressed.connect(lambda: self._search_settings(search.text()))
+        lay.addWidget(search)
 
         # ---- 快速配置（词典分组雏形）
         lay.addWidget(self._section_label("快速配置"))
@@ -2076,7 +2082,16 @@ class SettingsPage(QWidget):
         combo.setCurrentIndex(max(0, combo.findData(self.s.get("bubble_timeout_s", 8))))
         combo.currentIndexChanged.connect(lambda: self._set("bubble_timeout_s", combo.currentData()))
         card.body().addWidget(SettingRow("气泡停留时间", "鼠标移开后气泡自动消失的时间", combo))
-        card.body().addWidget(hline())
+        reset_sel = QPushButton("恢复默认")
+        reset_sel.setObjectName("chip")
+        reset_sel.clicked.connect(self._reset_selection_defaults)
+        card.body().addWidget(reset_sel, 0, Qt.AlignLeft)
+        lay.addWidget(card)
+
+        # ---- 小窗
+        lay.addWidget(self._section_label("小窗"))
+        card = Card()
+        card.body().setSpacing(0)
         bubble_src = NoWheelComboBox()
         for code, name in (
             ("auto", "自动：本地 → ECDICT → WordNet"),
@@ -2183,6 +2198,10 @@ class SettingsPage(QWidget):
             down.clicked.connect(lambda _=False, k=key: self._move_bubble_order(k, 1))
             bl.addWidget(down)
             card.body().addWidget(SettingRow(bubble_labels[key], "", row_widget))
+        reset_bubble = QPushButton("恢复默认")
+        reset_bubble.setObjectName("chip")
+        reset_bubble.clicked.connect(self._reset_bubble_defaults)
+        card.body().addWidget(reset_bubble, 0, Qt.AlignLeft)
         lay.addWidget(card)
 
         # ---- 词典
@@ -2629,10 +2648,56 @@ class SettingsPage(QWidget):
         lay.addStretch(1)
 
     # ------------------------------------------------------------------ helpers
+    def _reset_selection_defaults(self):
+        for key, value in (
+            ("selection_enabled", True),
+            ("ball_enabled", True),
+            ("selection_in_terminals", False),
+            ("restore_clipboard", True),
+            ("bubble_timeout_s", 8),
+        ):
+            self._set(key, value)
+        QTimer.singleShot(0, self.app.window.refresh_settings)
+
+    def _reset_bubble_defaults(self):
+        for key, value in (
+            ("bubble_source", "auto"),
+            ("bubble_side", "right"),
+            ("bubble_online_fallback", False),
+            ("bubble_expand_sources", ["local", "ecdict", "wordnet"]),
+            ("bubble_order", ["local", "ecdict", "wordnet", "youdao"]),
+        ):
+            self._set(key, value)
+        QTimer.singleShot(0, self.app.window.refresh_settings)
+
     def _apply_preset(self, flags):
         for key, value in flags.items():
             self._set(key, value)
         QTimer.singleShot(0, self.app.window.refresh_settings)
+
+    def _search_settings(self, text: str):
+        q = (text or "").strip()
+        if not q:
+            return
+        aliases = {
+            "悬浮球": "划词与悬浮球", "划词": "划词与悬浮球",
+            "小窗": "小窗", "气泡": "小窗",
+            "翻译": "词典与翻译", "词典": "词典与翻译",
+            "来源": "词典来源", "顺序": "显示顺序",
+            "本地": "本地词典", "自启": "启动与系统",
+            "启动": "启动与系统", "缓存": "数据",
+            "数据": "数据", "外观": "外观",
+        }
+        target = aliases.get(q)
+        if not target:
+            for name in self.section_widgets:
+                if q in name:
+                    target = name
+                    break
+        if target:
+            self._jump_to_section(target)
+        else:
+            QMessageBox.information(self, "搜索设置", "没有找到相关的设置区块。")
 
     def _jump_to_section(self, text: str):
         w = self.section_widgets.get(text)
