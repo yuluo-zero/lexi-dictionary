@@ -2096,6 +2096,7 @@ class SettingsPage(QWidget):
             ("划词", "划词与悬浮球"),
             ("小窗", "小窗"),
             ("词典", "词典与翻译"),
+            ("离线", "离线翻译"),
             ("来源", "词典来源"),
             ("本地词典", "本地词典"),
             ("外观", "外观"),
@@ -2389,10 +2390,12 @@ class SettingsPage(QWidget):
             both.clicked.connect(lambda: self._install_offline(["en_zh", "zh_en"]))
             card.body().addWidget(both, 0, Qt.AlignLeft)
         card.body().addWidget(hline())
+        hq = QPushButton("后续提供")
+        hq.setEnabled(False)
         card.body().addWidget(SettingRow(
             "高质量离线包",
             "NLLB-600M · 约 600 MB · 质量更好、速度较慢，许可证确认后再提供",
-            QPushButton("后续提供"),
+            hq,
         ))
         card.body().addWidget(hline())
         import_btn = QPushButton("导入本地模型包")
@@ -2649,6 +2652,13 @@ class SettingsPage(QWidget):
             "开启后恢复时可选择「合并」：只补充缺失生词，保留当前 FSRS 进度；关闭时只能替换。",
             self._switch("merge_restore_enabled", card),
         ))
+        card.body().addWidget(hline())
+        card.body().addWidget(SettingRow(
+            "隐私",
+            "生词本、历史、设置只保存在本机，不上传。"
+            "在线查词/翻译时，当前词句会发送给所选在线服务；本地离线翻译不联网。",
+            QLabel("本机优先"),
+        ))
         lay.addWidget(card)
 
         # ---- 外观
@@ -2846,6 +2856,7 @@ class SettingsPage(QWidget):
             "悬浮球": "划词与悬浮球", "划词": "划词与悬浮球",
             "小窗": "小窗", "气泡": "小窗",
             "翻译": "词典与翻译", "词典": "词典与翻译",
+            "离线": "离线翻译", "模型": "离线翻译",
             "来源": "词典来源", "顺序": "显示顺序",
             "本地": "本地词典", "自启": "启动与系统",
             "启动": "启动与系统", "缓存": "数据",
