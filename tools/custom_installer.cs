@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -39,6 +39,7 @@ namespace LexiSetup
                 }
                 catch (Exception ex)
                 {
+                    try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "lexi-install-error.txt"), ex.ToString()); } catch { }
                     MessageBox.Show(ex.Message, "划词词典 安装失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     Environment.Exit(1);
                 }
@@ -317,6 +318,7 @@ namespace LexiSetup
         }
     }
 }
+
 
 
 
