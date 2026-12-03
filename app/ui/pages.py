@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from . import icons
 from .. import custom_format as custom_fmt
+from .. import local_translate
 from .. import online
 from ..custom_dict import ImportCancelled, friendly_source, parse_custom_dictionary
 from .theme import theme
@@ -69,6 +70,73 @@ class _CustomImportSignals(QObject):
     done = Signal(int, str)
     failed = Signal(str)
     cancelled = Signal()
+
+
+class _ModelSignals(QObject):
+    progress = Signal(int, str)
+    done = Signal(list)
+    failed = Signal(str)
+
+
+class _ModelTask(QRunnable):
+    URLS = {
+        "en_zh": "https://argos-net.com/v1/translate-en_zh-1_9.argosmodel",
+        "zh_en": "https://argos-net.com/v1/translate-zh_en-1_9.argosmodel",
+    }
+
+    def __init__(self, pairs=None, files=None):
+        super().__init__()
+        self.pairs = list(pairs or [])
+        self.files = list(files or [])
+        self.signals = _ModelSignals()
+
+    def run(self):
+        import tempfile
+        import urllib.request
+
+        try:
+            total = max(1, len(self.pairs) + len(self.files))
+            done = []
+            for index, pair in enumerate(self.pairs):
+                url = self.URLS[pair]
+                fd, part = tempfile.mkstemp(prefix="lexi-model-", suffix=".argosmodel")
+                os.close(fd)
+                try:
+                    request = urllib.request.Request(
+                        url, headers={"User-Agent": "LexiDictionary/1.5"}
+                    )
+                    with urllib.request.urlopen(request, timeout=45) as response:
+                        size = int(response.headers.get("Content-Length") or 0)
+                        got = 0
+                        with open(part, "wb") as out:
+                            while True:
+                                chunk = response.read(1024 * 256)
+                                if not chunk:
+                                    break
+                                out.write(chunk)
+                                got += len(chunk)
+                                fraction = (got / size) if size else 0
+                                self.signals.progress.emit(
+                                    int((index + min(fraction, 1.0)) / total * 100),
+                                    "正在下载 %s 模型…" % ("英→中" if pair == "en_zh" else "中→英"),
+                                )
+                    self.signals.progress.emit(
+                        int((index + 1) / total * 100), "正在安装模型…"
+                    )
+                    done.append(local_translate.install_archive(part))
+                finally:
+                    try:
+                        os.unlink(part)
+                    except OSError:
+                        pass
+            for index, path in enumerate(self.files):
+                self.signals.progress.emit(
+                    int((len(self.pairs) + index) / total * 100), "正在导入模型…"
+                )
+                done.append(local_translate.install_archive(path))
+            self.signals.done.emit(done)
+        except Exception as exc:
+            self.signals.failed.emit(str(exc) or "下载或安装失败")
 
 
 class _CustomImportTask(QRunnable):
@@ -2234,7 +2302,10 @@ class SettingsPage(QWidget):
             "全文搜索", "开启后额外搜索释义和例句；关闭时完全保持原来的查词行为",
             self._switch("fulltext_enabled", card)))
         provider = NoWheelComboBox()
-        for code, name in (("mymemory", "MyMemory 免费"), ("google", "Google 免费"), ("deepl", "DeepL（需 Key）")):
+        for code, name in (
+            ("mymemory", "MyMemory 免费"), ("google", "Google 免费"),
+            ("deepl", "DeepL（需 Key）"), ("local", "本地离线模型（需安装）"),
+        ):
             provider.addItem(name, code)
         provider.setCurrentIndex(max(0, provider.findData(self.s.get("translate_provider", "mymemory"))))
         provider.currentIndexChanged.connect(self._provider_changed)
@@ -2256,6 +2327,62 @@ class SettingsPage(QWidget):
         key_lay.addWidget(test)
         self.key_row.setVisible(self.s.get("translate_provider") == "deepl")
         card.body().addWidget(self.key_row)
+        lay.addWidget(card)
+
+        # ---- 离线翻译模型
+        lay.addWidget(self._section_label("离线翻译"))
+        card = Card()
+        card.body().setSpacing(0)
+        card.body().addWidget(SettingRow(
+            "标准离线包",
+            "OPUS-MT · 英中双向 · 断网也能翻译整句；只下载需要的方向",
+            QLabel("CC-BY 4.0"),
+        ))
+        pairs = (("en_zh", "英 → 中", "约 70 MB"), ("zh_en", "中 → 英", "约 74 MB"))
+        for pair, title, size in pairs:
+            if local_translate.installed(pair):
+                controls = QWidget()
+                cl = QHBoxLayout(controls)
+                cl.setContentsMargins(0, 0, 0, 0)
+                cl.setSpacing(8)
+                enabled = bool(self.s.get("offline_enabled_" + pair, True))
+                sw = ToggleSwitch(controls, enabled)
+                sw.toggled.connect(
+                    lambda v, p=pair: self._set("offline_enabled_" + p, bool(v))
+                )
+                cl.addWidget(sw)
+                cl.addWidget(label("已启用" if enabled else "已停用", "faint"))
+                remove = QPushButton("卸载")
+                remove.setObjectName("chip")
+                remove.clicked.connect(lambda _=False, p=pair: self._remove_offline(p))
+                cl.addWidget(remove)
+                card.body().addWidget(SettingRow(
+                    title + " · 已安装",
+                    "%s · %s" % (size, "断网可用" if enabled else "文件保留，不参与翻译"),
+                    controls,
+                ))
+            else:
+                install = QPushButton("安装 " + size)
+                install.setObjectName("chip")
+                install.clicked.connect(lambda _=False, p=pair: self._install_offline([p]))
+                card.body().addWidget(SettingRow(title, size, install))
+        if not local_translate.installed("en_zh") and not local_translate.installed("zh_en"):
+            both = QPushButton("一键安装标准双向包 · 约 145 MB")
+            both.setObjectName("primary")
+            both.clicked.connect(lambda: self._install_offline(["en_zh", "zh_en"]))
+            card.body().addWidget(both, 0, Qt.AlignLeft)
+        card.body().addWidget(hline())
+        card.body().addWidget(SettingRow(
+            "高质量离线包",
+            "NLLB-600M · 约 600 MB · 质量更好、速度较慢，许可证确认后再提供",
+            QPushButton("后续提供"),
+        ))
+        card.body().addWidget(hline())
+        import_btn = QPushButton("导入本地模型包")
+        import_btn.setObjectName("chip")
+        import_btn.clicked.connect(self._import_offline)
+        card.body().addWidget(SettingRow(
+            "没有网络？", "支持从 U 盘或其他电脑导入 .argosmodel / .zip 模型包", import_btn))
         lay.addWidget(card)
 
         # ---- 词典来源
@@ -2794,6 +2921,81 @@ class SettingsPage(QWidget):
         query = page.search_box.text().strip()
         if query:
             page.search(query)
+
+    def _install_offline(self, pairs):
+        if not pairs:
+            return
+        dialog = QProgressDialog("正在准备离线模型…", "取消", 0, 100, self)
+        dialog.setWindowTitle("离线翻译模型")
+        dialog.setWindowModality(Qt.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setValue(0)
+        task = _ModelTask(pairs=pairs)
+        self._model_task = task
+        task.signals.progress.connect(
+            lambda value, text: (
+                dialog.setValue(value), dialog.setLabelText(text)
+            ) if dialog.isVisible() else None
+        )
+        task.signals.failed.connect(
+            lambda message: (
+                dialog.close(),
+                QMessageBox.warning(self, "安装失败", message),
+            )
+        )
+        task.signals.done.connect(
+            lambda _pairs: (
+                dialog.close(),
+                QMessageBox.information(self, "安装完成", "离线翻译模型已安装，可以断网翻译整句了。"),
+                QTimer.singleShot(0, self.app.window.refresh_settings),
+            )
+        )
+        dialog.show()
+        QThreadPool.globalInstance().start(task)
+
+    def _import_offline(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "导入离线模型包", "", "模型包 (*.argosmodel *.zip);;所有文件 (*)"
+        )
+        if not path:
+            return
+        dialog = QProgressDialog("正在导入模型…", "", 0, 100, self)
+        dialog.setWindowTitle("导入离线模型")
+        dialog.setWindowModality(Qt.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        task = _ModelTask(files=[path])
+        self._model_task = task
+        task.signals.progress.connect(
+            lambda value, text: (
+                dialog.setValue(value), dialog.setLabelText(text)
+            ) if dialog.isVisible() else None
+        )
+        task.signals.failed.connect(
+            lambda message: (
+                dialog.close(),
+                QMessageBox.warning(self, "导入失败", message),
+            )
+        )
+        task.signals.done.connect(
+            lambda _pairs: (
+                dialog.close(),
+                QMessageBox.information(self, "导入完成", "离线模型已安装。"),
+                QTimer.singleShot(0, self.app.window.refresh_settings),
+            )
+        )
+        dialog.show()
+        QThreadPool.globalInstance().start(task)
+
+    def _remove_offline(self, pair):
+        name = "英 → 中" if pair == "en_zh" else "中 → 英"
+        if QMessageBox.question(
+            self, "卸载离线模型", "确定卸载「%s」吗？\n卸载后断网将无法翻译这个方向。" % name
+        ) != QMessageBox.Yes:
+            return
+        local_translate.remove(pair)
+        QTimer.singleShot(0, self.app.window.refresh_settings)
 
     def _import_custom(self):
         path, _ = QFileDialog.getOpenFileName(

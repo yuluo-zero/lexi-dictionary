@@ -509,11 +509,15 @@ class Application(QObject):
             return
         self._sentence_done = True
         provider = (data or {}).get("provider") or ""
-        label = {"mymemory": "MyMemory", "google": "Google", "deepl": "DeepL"}.get(
-            provider, "在线翻译"
-        )
+        label = {
+            "mymemory": "MyMemory", "google": "Google",
+            "deepl": "DeepL", "local": "本地离线翻译",
+        }.get(provider, "在线翻译")
         if (data or {}).get("error"):
-            self.bubble.update_sentence("翻译失败：" + str(data["error"]), label)
+            err = str(data["error"])
+            if "没有安装" in err or "离线翻译模型" in err:
+                err = "当前离线，且没有安装离线翻译模型。\n请到 设置 → 词典与翻译 → 离线翻译 安装。"
+            self.bubble.update_sentence("翻译失败：" + err, label)
             return
         translated = (data or {}).get("text") or ""
         if not translated:

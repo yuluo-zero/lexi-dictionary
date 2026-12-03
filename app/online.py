@@ -385,6 +385,20 @@ def translate(text: str, settings: dict):
     provider = settings.get("translate_provider", "mymemory")
     key = (settings.get("translate_key") or "").strip()
     result = {"source": text, "text": "", "src": src, "tgt": tgt, "provider": provider, "error": ""}
+    if provider == "local":
+        try:
+            from . import local_translate
+            local = local_translate.translate(text, settings)
+        except Exception as exc:
+            local = None
+            result["error"] = "本地翻译：%s" % exc
+        if local:
+            local["cached"] = False
+            _translate_cache_put(cache_key, local)
+            return local
+        result["provider"] = "local"
+        result["error"] = result["error"] or "没有安装可用的离线翻译模型"
+        return result
     order = [provider]
     for p in ("mymemory", "google"):
         if p not in order:
@@ -417,12 +431,29 @@ def translate(text: str, settings: dict):
             errors.append("%s 没有返回结果" % p)
         except Exception as exc:
             errors.append("%s: %s" % (p, str(exc) or "网络不可用"))
+    # Offline fallback: only after the online providers failed.
+    try:
+        from . import local_translate
+        local = local_translate.translate(text, settings)
+    except Exception as exc:
+        local = None
+        errors.append("本地翻译: %s" % exc)
+    if local:
+        local["cached"] = False
+        _translate_cache_put(cache_key, local)
+        return local
     result["error"] = "；".join(errors) or "翻译服务不可用"
     return result
 
 
 def provider_name(code: str) -> str:
-    return {"mymemory": "MyMemory 免费", "google": "Google 免费", "deepl": "DeepL"}.get(code, code)
+    return {
+        "mymemory": "MyMemory 免费",
+        "google": "Google 免费",
+        "deepl": "DeepL",
+        "local": "本地离线模型",
+    }.get(code, code)
+
 
 
 def latest_release():

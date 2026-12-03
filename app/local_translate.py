@@ -1,0 +1,216 @@
+"""Optional offline sentence translation (OPUS-MT / Argos model packages).
+
+The models are deliberately optional: the base installer stays small, and the
+user installs only the direction(s) they need from the model centre.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import tempfile
+import threading
+import zipfile
+
+from . import config
+
+MODEL_ROOT = os.path.join(config.DATA_DIR, "translate-models")
+_PAIRS = {"en_zh": ("en", "zh"), "zh_en": ("zh", "en")}
+_LOADED = {}
+_LOCK = threading.Lock()
+
+# Argos / OPUS-MT models derived from the OPUS project are CC-BY 4.0.
+ATTRIBUTION = (
+    "Offline models: Argos Translate / OPUS-MT (Jörg Tiedemann, Santhosh Thottingal), "
+    "CC-BY 4.0. https://github.com/argosopentech/argos-translate"
+)
+
+
+def model_path(pair: str) -> str:
+    return os.path.join(MODEL_ROOT, pair)
+
+
+def installed(pair: str) -> bool:
+    base = model_path(pair)
+    return (
+        os.path.isfile(os.path.join(base, "model", "model.bin"))
+        and os.path.isfile(os.path.join(base, "sentencepiece.model"))
+    )
+
+
+def installed_pairs():
+    return [p for p in _PAIRS if installed(p)]
+
+
+def installed_size(pair: str) -> int:
+    total = 0
+    base = model_path(pair)
+    for root, _dirs, files in os.walk(base):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass
+    return total
+
+
+def _safe_extract(zf: zipfile.ZipFile, dest: str):
+    root = os.path.abspath(dest)
+    for info in zf.infolist():
+        name = info.filename.replace("\\", "/")
+        if name.startswith("/") or ".." in name.split("/"):
+            raise ValueError("模型包包含非法路径")
+        target = os.path.abspath(os.path.join(root, *name.split("/")))
+        if not target.startswith(root + os.sep) and target != root:
+            raise ValueError("模型包包含非法路径")
+    zf.extractall(dest)
+
+
+def _find_model_dir(root: str):
+    for base, _dirs, files in os.walk(root):
+        if "sentencepiece.model" in files and os.path.isfile(
+            os.path.join(base, "model", "model.bin")
+        ):
+            return base
+    return None
+
+
+def _pair_for_dir(base: str, archive_name: str = "") -> str:
+    meta = os.path.join(base, "metadata.json")
+    if os.path.isfile(meta):
+        try:
+            with open(meta, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            pair = "%s_%s" % (data.get("from_code"), data.get("to_code"))
+            if pair in _PAIRS:
+                return pair
+        except Exception:
+            pass
+    low = (archive_name + " " + base).lower().replace("-", "_")
+    if "zh_en" in low or "zh-en" in low or "chinese_english" in low:
+        return "zh_en"
+    if "en_zh" in low or "en-zh" in low or "english_chinese" in low:
+        return "en_zh"
+    return "en_zh"
+
+
+def install_archive(path: str) -> str:
+    """Install an Argos `.argosmodel` / zip package. Returns the pair name."""
+    os.makedirs(MODEL_ROOT, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix="lexi-model-", dir=MODEL_ROOT)
+    try:
+        with zipfile.ZipFile(path) as zf:
+            _safe_extract(zf, tmp)
+        base = _find_model_dir(tmp)
+        if not base:
+            raise ValueError("没有找到模型文件（sentencepiece.model / model.bin）")
+        pair = _pair_for_dir(base, os.path.basename(path))
+        dest = model_path(pair)
+        staging = dest + ".new"
+        if os.path.isdir(staging):
+            shutil.rmtree(staging, ignore_errors=True)
+        os.makedirs(staging, exist_ok=True)
+        shutil.copytree(base, staging, dirs_exist_ok=True)
+        if os.path.isdir(dest):
+            shutil.rmtree(dest, ignore_errors=True)
+        os.replace(staging, dest)
+        release(pair)
+        return pair
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def remove(pair: str):
+    release(pair)
+    shutil.rmtree(model_path(pair), ignore_errors=True)
+
+
+def _strip_piece(text: str) -> str:
+    text = (text or "").replace("▁", " ").replace("</s>", "").strip()
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _load(pair: str):
+    if pair in _LOADED:
+        return _LOADED[pair]
+    if not installed(pair):
+        return None
+    try:
+        import ctranslate2
+        import sentencepiece as spm
+    except Exception as exc:
+        raise RuntimeError("缺少本地翻译运行库：%s" % exc)
+    base = model_path(pair)
+    with open(os.path.join(base, "sentencepiece.model"), "rb") as f:
+        sp = spm.SentencePieceProcessor(model_proto=f.read())
+    tr = ctranslate2.Translator(
+        os.path.join(base, "model"), device="cpu", compute_type="int8",
+        inter_threads=2, intra_threads=2,
+    )
+    _LOADED[pair] = (sp, tr)
+    return _LOADED[pair]
+
+
+def release(pair: str | None = None):
+    with _LOCK:
+        if pair is None:
+            _LOADED.clear()
+        else:
+            _LOADED.pop(pair, None)
+
+
+def translate(text: str, settings: dict | None = None):
+    """Translate one sentence with the installed model; return None if absent."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    from . import online
+
+    src = "zh" if online.has_cjk(text) else "en"
+    pair = "%s_%s" % (src, "en" if src == "zh" else "zh")
+    if pair not in _PAIRS or not installed(pair):
+        return None
+    if settings is not None and not bool(settings.get("offline_enabled_" + pair, True)):
+        return None
+    try:
+        loaded = _load(pair)
+        sp, tr = loaded
+        tokens = sp.encode(text, out_type=str)
+        result = tr.translate_batch(
+            [tokens], beam_size=2, max_decoding_length=512,
+            repetition_penalty=1.05,
+        )[0].hypotheses[0]
+        out = _strip_piece(sp.decode(result))
+        if not out:
+            return None
+        return {
+            "source": text,
+            "text": out,
+            "src": src,
+            "tgt": "en" if src == "zh" else "zh",
+            "provider": "local",
+            "error": "",
+            "cached": False,
+        }
+    except Exception:
+        return None
+
+
+def model_meta(pair: str) -> dict:
+    base = model_path(pair)
+    meta = {}
+    path = os.path.join(base, "metadata.json")
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            meta = {}
+    return {
+        "pair": pair,
+        "name": "英 → 中" if pair == "en_zh" else "中 → 英",
+        "size": installed_size(pair),
+        "installed": installed(pair),
+        "version": str(meta.get("package_version") or ""),
+    }
