@@ -80,8 +80,14 @@ class _ModelSignals(QObject):
 
 class _ModelTask(QRunnable):
     URLS = {
-        "en_zh": "https://argos-net.com/v1/translate-en_zh-1_9.argosmodel",
-        "zh_en": "https://argos-net.com/v1/translate-zh_en-1_9.argosmodel",
+        "en_zh": [
+            "https://github.com/yuluo-zero/lexi-dictionary/releases/download/v1.6.0/translate-en_zh.argosmodel",
+            "https://argos-net.com/v1/translate-en_zh-1_9.argosmodel",
+        ],
+        "zh_en": [
+            "https://github.com/yuluo-zero/lexi-dictionary/releases/download/v1.6.0/translate-zh_en.argosmodel",
+            "https://argos-net.com/v1/translate-zh_en-1_9.argosmodel",
+        ],
     }
 
     def __init__(self, pairs=None, files=None):
@@ -98,28 +104,39 @@ class _ModelTask(QRunnable):
             total = max(1, len(self.pairs) + len(self.files))
             done = []
             for index, pair in enumerate(self.pairs):
-                url = self.URLS[pair]
+                urls = self.URLS[pair]
+                if isinstance(urls, str):
+                    urls = [urls]
                 fd, part = tempfile.mkstemp(prefix="lexi-model-", suffix=".argosmodel")
                 os.close(fd)
                 try:
-                    request = urllib.request.Request(
-                        url, headers={"User-Agent": "LexiDictionary/1.5"}
-                    )
-                    with urllib.request.urlopen(request, timeout=45) as response:
-                        size = int(response.headers.get("Content-Length") or 0)
-                        got = 0
-                        with open(part, "wb") as out:
-                            while True:
-                                chunk = response.read(1024 * 256)
-                                if not chunk:
-                                    break
-                                out.write(chunk)
-                                got += len(chunk)
-                                fraction = (got / size) if size else 0
-                                self.signals.progress.emit(
-                                    int((index + min(fraction, 1.0)) / total * 100),
-                                    "正在下载 %s 模型…" % ("英→中" if pair == "en_zh" else "中→英"),
-                                )
+                    last_error = None
+                    for url in urls:
+                        try:
+                            request = urllib.request.Request(
+                                url, headers={"User-Agent": "LexiDictionary/1.5"}
+                            )
+                            with urllib.request.urlopen(request, timeout=45) as response:
+                                size = int(response.headers.get("Content-Length") or 0)
+                                got = 0
+                                with open(part, "wb") as out:
+                                    while True:
+                                        chunk = response.read(1024 * 256)
+                                        if not chunk:
+                                            break
+                                        out.write(chunk)
+                                        got += len(chunk)
+                                        fraction = (got / size) if size else 0
+                                        self.signals.progress.emit(
+                                            int((index + min(fraction, 1.0)) / total * 100),
+                                            "正在下载 %s 模型…" % ("英→中" if pair == "en_zh" else "中→英"),
+                                        )
+                            last_error = None
+                            break
+                        except Exception as exc:
+                            last_error = exc
+                    if last_error:
+                        raise last_error
                     self.signals.progress.emit(
                         int((index + 1) / total * 100), "正在安装模型…"
                     )

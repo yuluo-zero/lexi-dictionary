@@ -78,6 +78,7 @@ class Application(QObject):
         self._sentence_done = False
         self._sentence_signals = _SentenceSignals()
         self._sentence_signals.done.connect(self._on_sentence_translation)
+        self._offline_prompted = False
         self._bubble_expand_seq = 0
         self._bubble_expand_word = ""
         self._bubble_expand_signals = _BubbleExpandSignals()
@@ -517,6 +518,9 @@ class Application(QObject):
             err = str(data["error"])
             if "没有安装" in err or "离线翻译模型" in err:
                 err = "当前离线，且没有安装离线翻译模型。\n请到 设置 → 词典与翻译 → 离线翻译 安装。"
+                if not self._offline_prompted:
+                    self._offline_prompted = True
+                    QTimer.singleShot(80, self._prompt_offline_install)
             self.bubble.update_sentence("翻译失败：" + err, label)
             return
         translated = (data or {}).get("text") or ""
@@ -524,6 +528,28 @@ class Application(QObject):
             self.bubble.update_sentence("翻译服务没有返回结果。", label)
             return
         self.bubble.update_sentence(translated, label)
+
+    def _prompt_offline_install(self):
+        try:
+            from . import local_translate
+            if local_translate.installed("en_zh") or local_translate.installed("zh_en"):
+                return
+        except Exception:
+            pass
+        from PySide6.QtWidgets import QMessageBox
+        box = QMessageBox(self.window)
+        box.setWindowTitle("离线翻译")
+        box.setText("当前没有安装离线翻译模型。")
+        box.setInformativeText(
+            "安装标准包后，断网也能翻译整句。\n"
+            "下载约 145 MB，需要联网一次；也可以从 U 盘导入模型包。"
+        )
+        install = box.addButton("安装标准包（需联网）", QMessageBox.AcceptRole)
+        box.addButton("稍后", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is install:
+            self.show_settings()
+            self.window.settings_page._install_offline(["en_zh", "zh_en"])
 
     def _start_bubble_online(self, word: str):
         self._bubble_seq += 1
