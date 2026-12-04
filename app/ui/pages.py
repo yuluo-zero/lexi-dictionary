@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """The four pages inside the main window."""
 from __future__ import annotations
 
@@ -2427,39 +2427,6 @@ class SettingsPage(QWidget):
             both.clicked.connect(lambda: self._install_offline(["en_zh", "zh_en"]))
             card.body().addWidget(both, 0, Qt.AlignLeft)
         card.body().addWidget(hline())
-        if local_translate.high_installed():
-            high_row = QWidget()
-            hl = QHBoxLayout(high_row)
-            hl.setContentsMargins(0, 0, 0, 0)
-            hl.setSpacing(8)
-            model_combo = NoWheelComboBox()
-            model_combo.addItem("标准包", "standard")
-            model_combo.addItem("Haidass 增强包", "high")
-            model_combo.setCurrentIndex(max(0, model_combo.findData(
-                self.s.get("offline_model", "standard")
-            )))
-            model_combo.currentIndexChanged.connect(
-                lambda: self._set("offline_model", model_combo.currentData())
-            )
-            hl.addWidget(model_combo)
-            remove = QPushButton("卸载")
-            remove.setObjectName("chip")
-            remove.clicked.connect(self._remove_high_offline)
-            hl.addWidget(remove)
-            card.body().addWidget(SettingRow(
-                "Haidass 增强包 · 已安装",
-                "Haidass 143M · 约 244 MB · Apache 2.0 · CPU 较快",
-                high_row,
-            ))
-        else:
-            high_btn = QPushButton("安装 · 约 186 MB")
-            high_btn.setObjectName("chip")
-            high_btn.clicked.connect(self._install_high_offline)
-            card.body().addWidget(SettingRow(
-                "Haidass 增强包",
-                "Haidass 143M · 中英双向 · Apache 2.0 · 按需在线下载",
-                high_btn,
-            ))
         card.body().addWidget(hline())
         import_btn = QPushButton("导入本地模型包")
         import_btn.setObjectName("chip")
