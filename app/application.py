@@ -49,6 +49,13 @@ class Application(QObject):
         self.config_module = config_module
         config.ensure_dirs()
         self.settings = config.load_settings()
+        # One-time migration: old builds stored API keys as plain text.
+        if any(
+            isinstance(self.settings.get(k), str) and self.settings.get(k)
+            and not self.settings[k].startswith("dpapi:")
+            for k in config._SECRET_KEYS
+        ):
+            config.save_settings(self.settings)
         set_theme(self.settings.get("theme", "system"))
         qapp.setStyleSheet(build_qss(theme))
 
@@ -537,19 +544,37 @@ class Application(QObject):
         except Exception:
             pass
         from PySide6.QtWidgets import QMessageBox
+        try:
+            online_ready = online.network_available()
+        except Exception:
+            online_ready = False
         box = QMessageBox(self.window)
         box.setWindowTitle("离线翻译")
-        box.setText("当前没有安装离线翻译模型。")
-        box.setInformativeText(
-            "安装标准包后，断网也能翻译整句。\n"
-            "下载约 145 MB，需要联网一次；也可以从 U 盘导入模型包。"
-        )
-        install = box.addButton("安装标准包（需联网）", QMessageBox.AcceptRole)
-        box.addButton("稍后", QMessageBox.RejectRole)
+        if online_ready:
+            box.setText("当前没有安装离线翻译模型。")
+            box.setInformativeText(
+                "安装标准包后，断网也能翻译整句。\n"
+                "下载约 145 MB，需要联网一次；也可以从 U 盘导入模型包。"
+            )
+            install = box.addButton("安装标准包（需联网）", QMessageBox.AcceptRole)
+            import_btn = box.addButton("导入本地模型包", QMessageBox.ActionRole)
+            box.addButton("稍后", QMessageBox.RejectRole)
+        else:
+            box.setText("当前没有网络，也没有安装离线翻译模型。")
+            box.setInformativeText(
+                "无法在线下载。可以用另一台电脑下载模型包，"
+                "复制到 U 盘后在这里导入；导入后断网可用。"
+            )
+            install = None
+            import_btn = box.addButton("导入本地模型包", QMessageBox.AcceptRole)
+            box.addButton("知道了", QMessageBox.RejectRole)
         box.exec()
-        if box.clickedButton() is install:
+        if install is not None and box.clickedButton() is install:
             self.show_settings()
             self.window.settings_page._install_offline(["en_zh", "zh_en"])
+        elif box.clickedButton() is import_btn:
+            self.show_settings()
+            self.window.settings_page._import_offline()
 
     def _start_bubble_online(self, word: str):
         self._bubble_seq += 1

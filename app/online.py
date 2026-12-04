@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -322,6 +323,17 @@ def datamuse_synonyms(word: str):
         words = []
     _cache_put(key, words)
     return words
+
+
+def network_available(timeout: float = 1.5) -> bool:
+    """Cheap connectivity probe used only to choose the right offline hint."""
+    for host, port in (("1.1.1.1", 443), ("www.baidu.com", 443)):
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 # --------------------------------------------------------------------------- translation

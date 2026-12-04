@@ -2333,12 +2333,14 @@ class SettingsPage(QWidget):
         self.key_row = QWidget()
         key_lay = QHBoxLayout(self.key_row)
         key_lay.setContentsMargins(0, 0, 0, 0)
-        self.key_edit = QLineEdit(self.s.get("translate_key", ""))
-        self.key_edit.setPlaceholderText("DeepL API Key")
-        self.key_edit.setEchoMode(QLineEdit.Password)
-        self.key_edit.setFixedWidth(300)
-        self.key_edit.textChanged.connect(lambda t: self._set("translate_key", t.strip()))
-        key_lay.addWidget(self.key_edit)
+        key_host, self.key_edit = self._secret_edit(
+            "translate_key", "DeepL API Key"
+        )
+        key_lay.addWidget(key_host)
+        test = QPushButton("测试")
+        test.setObjectName("chip")
+        test.clicked.connect(self._test_translate)
+        key_lay.addWidget(test)
         test = QPushButton("测试")
         test.setObjectName("chip")
         test.clicked.connect(self._test_translate)
@@ -2390,14 +2392,6 @@ class SettingsPage(QWidget):
             both.clicked.connect(lambda: self._install_offline(["en_zh", "zh_en"]))
             card.body().addWidget(both, 0, Qt.AlignLeft)
         card.body().addWidget(hline())
-        hq = QPushButton("后续提供")
-        hq.setEnabled(False)
-        card.body().addWidget(SettingRow(
-            "高质量离线包",
-            "NLLB-600M · 约 600 MB · 质量更好、速度较慢，许可证确认后再提供",
-            hq,
-        ))
-        card.body().addWidget(hline())
         import_btn = QPushButton("导入本地模型包")
         import_btn.setObjectName("chip")
         import_btn.clicked.connect(self._import_offline)
@@ -2430,19 +2424,11 @@ class SettingsPage(QWidget):
         exam.currentIndexChanged.connect(lambda: self._set("target_exam", exam.currentData()))
         card.body().addWidget(SettingRow("目标考试", "显示该词是否在词表内，并给出对应的考法例句", exam))
         card.body().addWidget(hline())
-        mw1 = QLineEdit(self.s.get("mw_collegiate_key", ""))
-        mw1.setPlaceholderText("Collegiate API Key")
-        mw1.setFixedHeight(34)
-        mw1.setFixedWidth(300)
-        mw1.editingFinished.connect(lambda: self._set("mw_collegiate_key", mw1.text().strip()))
-        card.body().addWidget(SettingRow("韦氏 Collegiate Key", "dictionaryapi.com 申请；留空不启用", mw1))
+        mw1_host, mw1 = self._secret_edit("mw_collegiate_key", "Collegiate API Key")
+        card.body().addWidget(SettingRow("韦氏 Collegiate Key", "dictionaryapi.com 申请；留空不启用", mw1_host))
         card.body().addWidget(hline())
-        mw2 = QLineEdit(self.s.get("mw_learners_key", ""))
-        mw2.setPlaceholderText("Learner's API Key")
-        mw2.setFixedHeight(34)
-        mw2.setFixedWidth(300)
-        mw2.editingFinished.connect(lambda: self._set("mw_learners_key", mw2.text().strip()))
-        card.body().addWidget(SettingRow("韦氏 Learner's Key", "dictionaryapi.com 申请；留空不启用", mw2))
+        mw2_host, mw2 = self._secret_edit("mw_learners_key", "Learner's API Key")
+        card.body().addWidget(SettingRow("韦氏 Learner's Key", "dictionaryapi.com 申请；留空不启用", mw2_host))
         card.body().addWidget(hline())
         mwv = NoWheelComboBox()
         for code, name in (("collegiate", "Collegiate"), ("learners", "Learner's")):
@@ -2704,6 +2690,29 @@ class SettingsPage(QWidget):
                     theme["sub"], 15))
         except Exception:
             pass
+
+    def _secret_edit(self, key: str, placeholder: str, width: int = 300):
+        host = QWidget()
+        lay = QHBoxLayout(host)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        edit = QLineEdit(self.s.get(key, ""))
+        edit.setPlaceholderText(placeholder)
+        edit.setEchoMode(QLineEdit.Password)
+        edit.setFixedWidth(width)
+        edit.editingFinished.connect(lambda: self._set(key, edit.text().strip()))
+        eye = QPushButton()
+        eye.setObjectName("chip")
+        eye.setFixedWidth(34)
+        eye.setCheckable(True)
+        eye.setToolTip("显示 / 隐藏")
+        eye.setIcon(icons.svg_icon("eye", theme["sub"], 15))
+        eye.toggled.connect(
+            lambda shown: edit.setEchoMode(QLineEdit.Normal if shown else QLineEdit.Password)
+        )
+        lay.addWidget(edit)
+        lay.addWidget(eye)
+        return host, edit
 
     def _build_system_and_data(self, lay):
         # ---- 系统

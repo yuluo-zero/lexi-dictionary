@@ -2,6 +2,8 @@
 """Paths, settings and small shared helpers."""
 from __future__ import annotations
 
+import base64
+import ctypes
 import json
 import os
 import sys
@@ -10,9 +12,59 @@ import threading
 
 APP_NAME = "划词词典"
 APP_EN = "Lexi"
-VERSION = "1.6.2"
+VERSION = "1.6.3"
 
-_lock = threading.RLock()
+_SECRET_KEYS = ("translate_key", "mw_collegiate_key", "mw_learners_key")
+
+
+class _DataBlob(ctypes.Structure):
+    _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+
+def _protect_text(text: str) -> str:
+    """Encrypt a secret with Windows DPAPI; returns dpapi:<base64>."""
+    if not text:
+        return ""
+    if sys.platform != "win32":
+        return text
+    try:
+        raw = text.encode("utf-8")
+        in_blob = _DataBlob(len(raw), ctypes.cast(
+            ctypes.create_string_buffer(raw), ctypes.POINTER(ctypes.c_byte)
+        ))
+        out_blob = _DataBlob()
+        if not ctypes.windll.crypt32.CryptProtectData(
+            ctypes.byref(in_blob), None, None, None, None, 1, ctypes.byref(out_blob)
+        ):
+            return text
+        try:
+            data = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            return "dpapi:" + base64.b64encode(data).decode("ascii")
+        finally:
+            ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+    except Exception:
+        return text
+
+
+def _unprotect_text(text: str) -> str:
+    if not text or not text.startswith("dpapi:"):
+        return text
+    try:
+        raw = base64.b64decode(text[6:])
+        in_blob = _DataBlob(len(raw), ctypes.cast(
+            ctypes.create_string_buffer(raw), ctypes.POINTER(ctypes.c_byte)
+        ))
+        out_blob = _DataBlob()
+        if not ctypes.windll.crypt32.CryptUnprotectData(
+            ctypes.byref(in_blob), None, None, None, None, 1, ctypes.byref(out_blob)
+        ):
+            return ""
+        try:
+            return ctypes.string_at(out_blob.pbData, out_blob.cbData).decode("utf-8")
+        finally:
+            ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+    except Exception:
+        return ""
 
 
 def is_frozen() -> bool:
@@ -126,6 +178,9 @@ def load_settings() -> dict:
             for k, v in saved.items():
                 if k in DEFAULTS:
                     data[k] = v
+        for key in _SECRET_KEYS:
+            if isinstance(data.get(key), str) and data[key].startswith("dpapi:"):
+                data[key] = _unprotect_text(data[key])
     except FileNotFoundError:
         pass
     except Exception:
@@ -135,10 +190,15 @@ def load_settings() -> dict:
 
 def save_settings(settings: dict):
     ensure_dirs()
+    stored = dict(settings)
+    for key in _SECRET_KEYS:
+        value = stored.get(key)
+        if isinstance(value, str) and value and not value.startswith("dpapi:"):
+            stored[key] = _protect_text(value)
     fd, tmp = tempfile.mkstemp(dir=DATA_DIR, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(settings, f, ensure_ascii=False, indent=2)
+            json.dump(stored, f, ensure_ascii=False, indent=2)
         os.replace(tmp, SETTINGS_FILE)
     except Exception:
         try:
@@ -161,6 +221,7 @@ def startup_command() -> str:
     runner = pyw if os.path.exists(pyw) else sys.executable
     main = os.path.join(app_root(), "main.py")
     return '"%s" "%s" --autostart' % (runner, main)
+
 
 
 
