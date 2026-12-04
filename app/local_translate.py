@@ -1,4 +1,4 @@
-"""Optional offline sentence translation (OPUS-MT / Argos model packages).
+﻿"""Optional offline sentence translation (OPUS-MT / Argos model packages).
 
 The models are deliberately optional: the base installer stays small, and the
 user installs only the direction(s) they need from the model centre.
@@ -98,14 +98,14 @@ def install_high_pack(path: str):
                 model = os.path.join(root, _HIGH_MODEL)
                 break
         if not model:
-            raise ValueError("高质量模型包缺少 model.gguf")
+            raise ValueError("Haidass 增强包缺少 model.gguf")
         exe = None
         for root, _dirs, files in os.walk(tmp):
             if "llama-completion.exe" in files:
                 exe = os.path.join(root, "llama-completion.exe")
                 break
         if not exe:
-            raise ValueError("高质量模型包缺少 llama.cpp 运行时")
+            raise ValueError("Haidass 增强包缺少 llama.cpp 运行时")
         staging = _HIGH_DIR + ".new"
         shutil.rmtree(staging, ignore_errors=True)
         os.makedirs(staging, exist_ok=True)
@@ -323,3 +323,4 @@ def model_meta(pair: str) -> dict:
         "installed": installed(pair),
         "version": str(meta.get("package_version") or ""),
     }
+

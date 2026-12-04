@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """Online dictionaries, translation providers and pronunciation."""
 from __future__ import annotations
 
@@ -464,7 +464,7 @@ def provider_name(code: str) -> str:
         "google": "Google 免费",
         "deepl": "DeepL",
         "local": "本地离线模型",
-        "local-high": "本地高质量模型",
+        "local-high": "本地 Haidass 增强",
     }.get(code, code)
 
 
@@ -532,3 +532,4 @@ def clear_tts_cache():
             except OSError:
                 pass
     return n
+

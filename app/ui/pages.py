@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """The four pages inside the main window."""
 from __future__ import annotations
 
@@ -124,9 +124,9 @@ class _ModelTask(QRunnable):
                                 fraction = (got / size) if size else 0
                                 self.signals.progress.emit(
                                     int(min(fraction, 0.97) * 100),
-                                    "正在下载高质量模型…",
+                                    "正在下载 Haidass 增强包…",
                                 )
-                    self.signals.progress.emit(98, "正在安装高质量模型…")
+                    self.signals.progress.emit(98, "正在安装 Haidass 增强包…")
                     local_translate.install_high_pack(part)
                     self.signals.progress.emit(100, "安装完成")
                     self.signals.done.emit(["high"])
@@ -2434,7 +2434,7 @@ class SettingsPage(QWidget):
             hl.setSpacing(8)
             model_combo = NoWheelComboBox()
             model_combo.addItem("标准包", "standard")
-            model_combo.addItem("高质量 Haidass", "high")
+            model_combo.addItem("Haidass 增强包", "high")
             model_combo.setCurrentIndex(max(0, model_combo.findData(
                 self.s.get("offline_model", "standard")
             )))
@@ -2447,7 +2447,7 @@ class SettingsPage(QWidget):
             remove.clicked.connect(self._remove_high_offline)
             hl.addWidget(remove)
             card.body().addWidget(SettingRow(
-                "高质量离线包 · 已安装",
+                "Haidass 增强包 · 已安装",
                 "Haidass 143M · 约 244 MB · Apache 2.0 · CPU 较快",
                 high_row,
             ))
@@ -2456,7 +2456,7 @@ class SettingsPage(QWidget):
             high_btn.setObjectName("chip")
             high_btn.clicked.connect(self._install_high_offline)
             card.body().addWidget(SettingRow(
-                "高质量离线包",
+                "Haidass 增强包",
                 "Haidass 143M · 中英双向 · Apache 2.0 · 按需在线下载",
                 high_btn,
             ))
@@ -3030,13 +3030,13 @@ class SettingsPage(QWidget):
 
     def _install_high_offline(self):
         if QMessageBox.question(
-            self, "高质量离线包",
-            "高质量模型约 186 MB，需要联网下载。\n"
+            self, "Haidass 增强包",
+            "Haidass 增强包约 186 MB，需要联网下载。\n"
             "下载后断网可用，CPU 速度较快。",
         ) != QMessageBox.Yes:
             return
-        dialog = QProgressDialog("正在准备高质量模型…", "取消", 0, 100, self)
-        dialog.setWindowTitle("高质量离线包")
+        dialog = QProgressDialog("正在准备 Haidass 增强包…", "取消", 0, 100, self)
+        dialog.setWindowTitle("Haidass 增强包")
         dialog.setWindowModality(Qt.WindowModal)
         dialog.setMinimumDuration(0)
         dialog.setAutoClose(False)
@@ -3057,7 +3057,7 @@ class SettingsPage(QWidget):
         task.signals.done.connect(
             lambda _pairs: (
                 dialog.close(),
-                QMessageBox.information(self, "安装完成", "高质量离线模型已安装。"),
+                QMessageBox.information(self, "安装完成", "Haidass 增强包已安装。"),
                 QTimer.singleShot(0, self.app.window.refresh_settings),
             )
         )
@@ -3066,7 +3066,7 @@ class SettingsPage(QWidget):
 
     def _remove_high_offline(self):
         if QMessageBox.question(
-            self, "卸载高质量离线包", "确定卸载高质量模型吗？标准包不受影响。"
+            self, "卸载 Haidass 增强包", "确定卸载 Haidass 增强包吗？标准包不受影响。"
         ) != QMessageBox.Yes:
             return
         local_translate.remove_high()
@@ -3525,4 +3525,5 @@ class SettingsPage(QWidget):
     def _test_translate(self):
         result = self.app.test_translate()
         QMessageBox.information(self, "翻译测试", result)
+
 
