@@ -104,38 +104,56 @@ class _ModelTask(QRunnable):
         try:
             if self.high:
                 import tempfile
-                fd, part = tempfile.mkstemp(prefix="lexi-high-", suffix=".zip")
-                os.close(fd)
+                model_fd, model_path = tempfile.mkstemp(prefix="lexi-hy-", suffix=".gguf")
+                os.close(model_fd)
+                runtime_fd, runtime_path = tempfile.mkstemp(prefix="lexi-llama-", suffix=".zip")
+                os.close(runtime_fd)
                 try:
-                    url = local_translate.HIGH_URL
-                    request = urllib.request.Request(
-                        url, headers={"User-Agent": "LexiDictionary/1.6"}
-                    )
-                    with urllib.request.urlopen(request, timeout=60) as response:
-                        size = int(response.headers.get("Content-Length") or 0)
-                        got = 0
-                        with open(part, "wb") as out:
-                            while True:
-                                chunk = response.read(1024 * 256)
-                                if not chunk:
-                                    break
-                                out.write(chunk)
-                                got += len(chunk)
-                                fraction = (got / size) if size else 0
-                                self.signals.progress.emit(
-                                    int(min(fraction, 0.97) * 100),
-                                    "正在下载 Haidass 增强包…",
+                    for idx, (urls, target, label) in enumerate((
+                        (local_translate.HIGH_MODEL_URLS, model_path, "Hy-MT2 模型"),
+                        (local_translate.HIGH_RUNTIME_URLS, runtime_path, "llama.cpp 运行时"),
+                    )):
+                        last_error = None
+                        for url in urls:
+                            try:
+                                request = urllib.request.Request(
+                                    url, headers={"User-Agent": "LexiDictionary/1.7"}
                                 )
-                    self.signals.progress.emit(98, "正在安装 Haidass 增强包…")
-                    local_translate.install_high_pack(part)
+                                with urllib.request.urlopen(request, timeout=90) as response:
+                                    size = int(response.headers.get("Content-Length") or 0)
+                                    got = 0
+                                    with open(target, "wb") as out:
+                                        while True:
+                                            chunk = response.read(1024 * 256)
+                                            if not chunk:
+                                                break
+                                            out.write(chunk)
+                                            got += len(chunk)
+                                            fraction = (got / size) if size else 0
+                                            base = 0 if idx == 0 else 88
+                                            span = 88 if idx == 0 else 10
+                                            self.signals.progress.emit(
+                                                int(base + min(fraction, 1.0) * span),
+                                                "正在下载 %s…" % label,
+                                            )
+                                last_error = None
+                                break
+                            except Exception as exc:
+                                last_error = exc
+                        if last_error:
+                            raise last_error
+                    self.signals.progress.emit(98, "正在安装高质量模型…")
+                    local_translate.install_high_model(model_path)
+                    local_translate.install_high_runtime(runtime_path)
                     self.signals.progress.emit(100, "安装完成")
                     self.signals.done.emit(["high"])
                     return
                 finally:
-                    try:
-                        os.unlink(part)
-                    except OSError:
-                        pass
+                    for p in (model_path, runtime_path):
+                        try:
+                            os.unlink(p)
+                        except OSError:
+                            pass
             total = max(1, len(self.pairs) + len(self.files))
             done = []
             for index, pair in enumerate(self.pairs):
@@ -2427,6 +2445,39 @@ class SettingsPage(QWidget):
             both.clicked.connect(lambda: self._install_offline(["en_zh", "zh_en"]))
             card.body().addWidget(both, 0, Qt.AlignLeft)
         card.body().addWidget(hline())
+        if local_translate.high_installed():
+            high_row = QWidget()
+            hl = QHBoxLayout(high_row)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.setSpacing(8)
+            model_combo = NoWheelComboBox()
+            model_combo.addItem("标准包", "standard")
+            model_combo.addItem("Hy-MT2 高质量", "high")
+            model_combo.setCurrentIndex(max(0, model_combo.findData(
+                self.s.get("offline_model", "standard")
+            )))
+            model_combo.currentIndexChanged.connect(
+                lambda: self._set("offline_model", model_combo.currentData())
+            )
+            hl.addWidget(model_combo)
+            remove = QPushButton("卸载")
+            remove.setObjectName("chip")
+            remove.clicked.connect(self._remove_high_offline)
+            hl.addWidget(remove)
+            card.body().addWidget(SettingRow(
+                "Hy-MT2 高质量包 · 已安装",
+                "约 1.1 GB · CPU 较慢 · 比标准包更准",
+                high_row,
+            ))
+        else:
+            high_btn = QPushButton("安装 · 约 1.1 GB")
+            high_btn.setObjectName("chip")
+            high_btn.clicked.connect(self._install_high_offline)
+            card.body().addWidget(SettingRow(
+                "Hy-MT2 高质量包",
+                "质量更高，CPU 较慢；在线下载，不随安装包分发",
+                high_btn,
+            ))
         card.body().addWidget(hline())
         import_btn = QPushButton("导入本地模型包")
         import_btn.setObjectName("chip")
@@ -2997,13 +3048,13 @@ class SettingsPage(QWidget):
 
     def _install_high_offline(self):
         if QMessageBox.question(
-            self, "Haidass 增强包",
-            "Haidass 增强包约 186 MB，需要联网下载。\n"
-            "下载后断网可用，CPU 速度较快。",
+            self, "Hy-MT2 高质量包",
+            "Hy-MT2 高质量包约 1.1 GB，需要联网下载。\n"
+            "质量更高，但 CPU 单句约 4 秒，低配置电脑不建议安装。",
         ) != QMessageBox.Yes:
             return
-        dialog = QProgressDialog("正在准备 Haidass 增强包…", "取消", 0, 100, self)
-        dialog.setWindowTitle("Haidass 增强包")
+        dialog = QProgressDialog("正在准备 Hy-MT2 高质量包…", "取消", 0, 100, self)
+        dialog.setWindowTitle("Hy-MT2 高质量包")
         dialog.setWindowModality(Qt.WindowModal)
         dialog.setMinimumDuration(0)
         dialog.setAutoClose(False)
@@ -3024,7 +3075,7 @@ class SettingsPage(QWidget):
         task.signals.done.connect(
             lambda _pairs: (
                 dialog.close(),
-                QMessageBox.information(self, "安装完成", "Haidass 增强包已安装。"),
+                QMessageBox.information(self, "安装完成", "Hy-MT2 高质量包已安装。"),
                 QTimer.singleShot(0, self.app.window.refresh_settings),
             )
         )
@@ -3033,7 +3084,7 @@ class SettingsPage(QWidget):
 
     def _remove_high_offline(self):
         if QMessageBox.question(
-            self, "卸载 Haidass 增强包", "确定卸载 Haidass 增强包吗？标准包不受影响。"
+            self, "卸载 Hy-MT2 高质量包", "确定卸载 Hy-MT2 高质量包吗？标准包不受影响。"
         ) != QMessageBox.Yes:
             return
         local_translate.remove_high()
@@ -3492,5 +3543,6 @@ class SettingsPage(QWidget):
     def _test_translate(self):
         result = self.app.test_translate()
         QMessageBox.information(self, "翻译测试", result)
+
 
 

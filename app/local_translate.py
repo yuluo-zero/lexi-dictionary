@@ -18,13 +18,17 @@ from . import config
 
 MODEL_ROOT = os.path.join(config.DATA_DIR, "translate-models")
 _PAIRS = {"en_zh": ("en", "zh"), "zh_en": ("zh", "en")}
-_HIGH_DIR = os.path.join(MODEL_ROOT, "haidass")
+_HIGH_DIR = os.path.join(MODEL_ROOT, "hy_mt2")
 _HIGH_MODEL = "model.gguf"
 _HIGH_EXE = os.path.join("llama", "llama-completion.exe")
-HIGH_URL = (
-    "https://github.com/yuluo-zero/lexi-dictionary/releases/download/v1.6.6/"
-    "haidass-translate-143m-pack.zip"
-)
+HIGH_MODEL_URLS = [
+    "https://hf-mirror.com/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q4_K_M.gguf",
+    "https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q4_K_M.gguf",
+]
+HIGH_RUNTIME_URLS = [
+    "https://github.com/yuluo-zero/lexi-dictionary/releases/download/v1.7.0/lexi-llama-runtime.zip",
+    "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-win-cpu-x64.zip",
+]
 _LOADED = {}
 _LOCK = threading.Lock()
 
@@ -32,8 +36,7 @@ _LOCK = threading.Lock()
 ATTRIBUTION = (
     "Offline models: Argos Translate / OPUS-MT (Jörg Tiedemann, Santhosh Thottingal), "
     "CC-BY 4.0. https://github.com/argosopentech/argos-translate\n"
-    "High-quality option: Haidass-Translate-143M (Apache 2.0), "
-    "llama.cpp (MIT)."
+    "High-quality option: Hy-MT2-1.8B-GGUF (Apache 2.0), llama.cpp (MIT)."
 )
 
 
@@ -98,14 +101,14 @@ def install_high_pack(path: str):
                 model = os.path.join(root, _HIGH_MODEL)
                 break
         if not model:
-            raise ValueError("Haidass 增强包缺少 model.gguf")
+            raise ValueError("Hy-MT2 高质量包缺少 model.gguf")
         exe = None
         for root, _dirs, files in os.walk(tmp):
             if "llama-completion.exe" in files:
                 exe = os.path.join(root, "llama-completion.exe")
                 break
         if not exe:
-            raise ValueError("Haidass 增强包缺少 llama.cpp 运行时")
+            raise ValueError("Hy-MT2 高质量包缺少 llama.cpp 运行时")
         staging = _HIGH_DIR + ".new"
         shutil.rmtree(staging, ignore_errors=True)
         os.makedirs(staging, exist_ok=True)
@@ -115,6 +118,38 @@ def install_high_pack(path: str):
         shutil.rmtree(_HIGH_DIR, ignore_errors=True)
         os.replace(staging, _HIGH_DIR)
         release("high")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def install_high_model(path: str):
+    """Install the GGUF model without touching the llama runtime."""
+    os.makedirs(_HIGH_DIR, exist_ok=True)
+    target = os.path.join(_HIGH_DIR, _HIGH_MODEL)
+    shutil.copy2(path, target + ".new")
+    os.replace(target + ".new", target)
+
+
+def install_high_runtime(path: str):
+    """Extract a llama.cpp zip and install its runtime beside the GGUF."""
+    tmp = tempfile.mkdtemp(prefix="lexi-llama-", dir=MODEL_ROOT)
+    try:
+        with zipfile.ZipFile(path) as zf:
+            _safe_extract(zf, tmp)
+        exe = None
+        for root, _dirs, files in os.walk(tmp):
+            if "llama-completion.exe" in files:
+                exe = os.path.join(root, "llama-completion.exe")
+                break
+        if not exe:
+            raise ValueError("llama.cpp 运行包缺少 llama-completion.exe")
+        os.makedirs(_HIGH_DIR, exist_ok=True)
+        staging = _HIGH_DIR + ".runtime.new"
+        shutil.rmtree(staging, ignore_errors=True)
+        os.makedirs(staging, exist_ok=True)
+        shutil.copytree(os.path.dirname(exe), staging, dirs_exist_ok=True)
+        shutil.rmtree(os.path.join(_HIGH_DIR, "llama"), ignore_errors=True)
+        os.replace(staging, os.path.join(_HIGH_DIR, "llama"))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -235,23 +270,26 @@ def _high_translate(text: str, src: str, tgt: str):
     if not (os.path.isfile(exe) and os.path.isfile(model)):
         return None
     instruction = (
-        "请将以下简体中文翻译成英文。" if src == "zh"
-        else "Translate the following text from English to Simplified Chinese."
+        "请将以下文本翻译为英语，注意只需要输出翻译后的结果，不要额外解释："
+        if src == "zh"
+        else "Translate the following text into Chinese. "
+             "Note that you should only output the translated result without any additional explanation:"
     )
     prompt = (
-        "<|im_start|>user\n" + instruction + "\n" + text + "<|im_end|>\n"
-        "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+        "<|im_start|>user\n" + instruction + "\n\n" + text + "<|im_end|>\n"
+        "<|im_start|>assistant\n"
     )
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     proc = subprocess.run(
-        [exe, "-m", model, "-p", prompt, "-n", "256", "--temp", "0",
+        [exe, "-m", model, "-p", prompt, "-n", "128", "--temp", "0",
          "--no-conversation"],
         cwd=os.path.dirname(exe), capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=30, creationflags=flags,
     )
     raw = proc.stdout or ""
-    if "</think>" in raw:
-        raw = raw.rsplit("</think>", 1)[1]
+    if "<|im_start|>assistant" in raw:
+        raw = raw.split("<|im_start|>assistant", 1)[1]
+    raw = raw.split("<|im_start|>user", 1)[0]
     raw = raw.replace("[end of text]", "").replace("<|im_end|>", "").strip()
     raw = re.sub(r"\s+", " ", raw).strip()
     return raw or None
@@ -323,4 +361,6 @@ def model_meta(pair: str) -> dict:
         "installed": installed(pair),
         "version": str(meta.get("package_version") or ""),
     }
+
+
 
