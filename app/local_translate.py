@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import zipfile
@@ -17,22 +18,22 @@ from . import config
 
 MODEL_ROOT = os.path.join(config.DATA_DIR, "translate-models")
 _PAIRS = {"en_zh": ("en", "zh"), "zh_en": ("zh", "en")}
-_HIGH_DIR = os.path.join(MODEL_ROOT, "m2m100")
-_HIGH_FILES = ("model.bin", "sentencepiece.bpe.model", "shared_vocabulary.txt", "config.json")
-HIGH_URLS = {
-    name: [
-        "https://hf-mirror.com/michaelfeil/ct2fast-m2m100_418M/resolve/main/" + name,
-        "https://huggingface.co/michaelfeil/ct2fast-m2m100_418M/resolve/main/" + name,
-    ]
-    for name in _HIGH_FILES
-}
+_HIGH_DIR = os.path.join(MODEL_ROOT, "haidass")
+_HIGH_MODEL = "model.gguf"
+_HIGH_EXE = os.path.join("llama", "llama-completion.exe")
+HIGH_URL = (
+    "https://github.com/yuluo-zero/lexi-dictionary/releases/download/v1.6.6/"
+    "haidass-translate-143m-pack.zip"
+)
 _LOADED = {}
 _LOCK = threading.Lock()
 
 # Argos / OPUS-MT models derived from the OPUS project are CC-BY 4.0.
 ATTRIBUTION = (
     "Offline models: Argos Translate / OPUS-MT (Jörg Tiedemann, Santhosh Thottingal), "
-    "CC-BY 4.0. https://github.com/argosopentech/argos-translate"
+    "CC-BY 4.0. https://github.com/argosopentech/argos-translate\n"
+    "High-quality option: Haidass-Translate-143M (Apache 2.0), "
+    "llama.cpp (MIT)."
 )
 
 
@@ -65,33 +66,61 @@ def installed_size(pair: str) -> int:
 
 
 def high_installed() -> bool:
-    return all(os.path.isfile(os.path.join(_HIGH_DIR, name)) for name in _HIGH_FILES)
+    return (
+        os.path.isfile(os.path.join(_HIGH_DIR, _HIGH_MODEL))
+        and os.path.isfile(os.path.join(_HIGH_DIR, _HIGH_EXE))
+    )
 
 
 def high_size() -> int:
     if not high_installed():
         return 0
-    return sum(os.path.getsize(os.path.join(_HIGH_DIR, name)) for name in _HIGH_FILES)
+    total = 0
+    for root, _dirs, files in os.walk(_HIGH_DIR):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass
+    return total
 
 
-def install_high_folder(folder: str):
-    """Validate and atomically install the M2M100 folder downloaded by the UI."""
-    for name in _HIGH_FILES:
-        if not os.path.isfile(os.path.join(folder, name)):
-            raise ValueError("高质量模型缺少文件：%s" % name)
+def install_high_pack(path: str):
+    """Install a pack containing model.gguf and llama runtime."""
     os.makedirs(MODEL_ROOT, exist_ok=True)
-    staging = _HIGH_DIR + ".new"
-    shutil.rmtree(staging, ignore_errors=True)
-    os.makedirs(staging, exist_ok=True)
-    for name in _HIGH_FILES:
-        shutil.copy2(os.path.join(folder, name), os.path.join(staging, name))
-    shutil.rmtree(_HIGH_DIR, ignore_errors=True)
-    os.replace(staging, _HIGH_DIR)
-    release("m2m100")
+    tmp = tempfile.mkdtemp(prefix="lexi-high-", dir=MODEL_ROOT)
+    try:
+        with zipfile.ZipFile(path) as zf:
+            _safe_extract(zf, tmp)
+        model = None
+        for root, _dirs, files in os.walk(tmp):
+            if _HIGH_MODEL in files:
+                model = os.path.join(root, _HIGH_MODEL)
+                break
+        if not model:
+            raise ValueError("高质量模型包缺少 model.gguf")
+        exe = None
+        for root, _dirs, files in os.walk(tmp):
+            if "llama-completion.exe" in files:
+                exe = os.path.join(root, "llama-completion.exe")
+                break
+        if not exe:
+            raise ValueError("高质量模型包缺少 llama.cpp 运行时")
+        staging = _HIGH_DIR + ".new"
+        shutil.rmtree(staging, ignore_errors=True)
+        os.makedirs(staging, exist_ok=True)
+        shutil.copy2(model, os.path.join(staging, _HIGH_MODEL))
+        shutil.copytree(os.path.dirname(exe), os.path.join(staging, "llama"),
+                        dirs_exist_ok=True)
+        shutil.rmtree(_HIGH_DIR, ignore_errors=True)
+        os.replace(staging, _HIGH_DIR)
+        release("high")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def remove_high():
-    release("m2m100")
+    release("high")
     shutil.rmtree(_HIGH_DIR, ignore_errors=True)
 
 
@@ -201,31 +230,31 @@ def release(pair: str | None = None):
 
 
 def _high_translate(text: str, src: str, tgt: str):
-    if "m2m100" in _LOADED:
-        sp, tr = _LOADED["m2m100"]
-    else:
-        import ctranslate2
-        import sentencepiece as spm
-        sp = spm.SentencePieceProcessor(model_proto=open(
-            os.path.join(_HIGH_DIR, "sentencepiece.bpe.model"), "rb"
-        ).read())
-        tr = ctranslate2.Translator(
-            _HIGH_DIR, device="cpu", compute_type="int8",
-            inter_threads=2, intra_threads=2,
-        )
-        _LOADED["m2m100"] = (sp, tr)
-    tokens = ["__%s__" % src] + sp.encode(text, out_type=str) + ["</s>"]
-    out = tr.translate_batch(
-        [tokens], target_prefix=[["__%s__" % tgt]],
-        beam_size=2, max_decoding_length=512, repetition_penalty=1.05,
-    )[0].hypotheses[0]
-    words = []
-    for token in out:
-        if token in ("<s>", "</s>") or (token.startswith("__") and token.endswith("__")):
-            continue
-        words.append(token)
-    result = _strip_piece(sp.decode(words))
-    return result or None
+    exe = os.path.join(_HIGH_DIR, _HIGH_EXE)
+    model = os.path.join(_HIGH_DIR, _HIGH_MODEL)
+    if not (os.path.isfile(exe) and os.path.isfile(model)):
+        return None
+    instruction = (
+        "请将以下简体中文翻译成英文。" if src == "zh"
+        else "Translate the following text from English to Simplified Chinese."
+    )
+    prompt = (
+        "<|im_start|>user\n" + instruction + "\n" + text + "<|im_end|>\n"
+        "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    )
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.run(
+        [exe, "-m", model, "-p", prompt, "-n", "256", "--temp", "0",
+         "--no-conversation"],
+        cwd=os.path.dirname(exe), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=30, creationflags=flags,
+    )
+    raw = proc.stdout or ""
+    if "</think>" in raw:
+        raw = raw.rsplit("</think>", 1)[1]
+    raw = raw.replace("[end of text]", "").replace("<|im_end|>", "").strip()
+    raw = re.sub(r"\s+", " ", raw).strip()
+    return raw or None
 
 
 def translate(text: str, settings: dict | None = None):
@@ -237,7 +266,7 @@ def translate(text: str, settings: dict | None = None):
 
     src = "zh" if online.has_cjk(text) else "en"
     tgt = "en" if src == "zh" else "zh"
-    use_high = bool(settings and settings.get("offline_model") == "m2m100")
+    use_high = bool(settings and settings.get("offline_model") == "high")
     if use_high and high_installed():
         try:
             out = _high_translate(text, src, tgt)
