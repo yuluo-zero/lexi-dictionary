@@ -90,10 +90,11 @@ class _ModelTask(QRunnable):
         ],
     }
 
-    def __init__(self, pairs=None, files=None):
+    def __init__(self, pairs=None, files=None, high=False):
         super().__init__()
         self.pairs = list(pairs or [])
         self.files = list(files or [])
+        self.high = bool(high)
         self.signals = _ModelSignals()
 
     def run(self):
@@ -101,6 +102,48 @@ class _ModelTask(QRunnable):
         import urllib.request
 
         try:
+            if self.high:
+                folder = tempfile.mkdtemp(prefix="lexi-high-")
+                try:
+                    names = list(local_translate._HIGH_FILES)
+                    for index, name in enumerate(names):
+                        urls = local_translate.HIGH_URLS[name]
+                        target = os.path.join(folder, name)
+                        last_error = None
+                        for url in urls:
+                            try:
+                                request = urllib.request.Request(
+                                    url, headers={"User-Agent": "LexiDictionary/1.6"}
+                                )
+                                with urllib.request.urlopen(request, timeout=60) as response:
+                                    size = int(response.headers.get("Content-Length") or 0)
+                                    got = 0
+                                    with open(target, "wb") as out:
+                                        while True:
+                                            chunk = response.read(1024 * 256)
+                                            if not chunk:
+                                                break
+                                            out.write(chunk)
+                                            got += len(chunk)
+                                            fraction = (got / size) if size else 0
+                                            self.signals.progress.emit(
+                                                int((index + min(fraction, 1.0)) / len(names) * 100),
+                                                "正在下载高质量模型…",
+                                            )
+                                last_error = None
+                                break
+                            except Exception as exc:
+                                last_error = exc
+                        if last_error:
+                            raise last_error
+                    self.signals.progress.emit(98, "正在安装高质量模型…")
+                    local_translate.install_high_folder(folder)
+                    self.signals.progress.emit(100, "安装完成")
+                    self.signals.done.emit(["m2m100"])
+                    return
+                finally:
+                    import shutil
+                    shutil.rmtree(folder, ignore_errors=True)
             total = max(1, len(self.pairs) + len(self.files))
             done = []
             for index, pair in enumerate(self.pairs):
@@ -2392,6 +2435,40 @@ class SettingsPage(QWidget):
             both.clicked.connect(lambda: self._install_offline(["en_zh", "zh_en"]))
             card.body().addWidget(both, 0, Qt.AlignLeft)
         card.body().addWidget(hline())
+        if local_translate.high_installed():
+            high_row = QWidget()
+            hl = QHBoxLayout(high_row)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.setSpacing(8)
+            model_combo = NoWheelComboBox()
+            model_combo.addItem("标准包", "standard")
+            model_combo.addItem("高质量 M2M100", "m2m100")
+            model_combo.setCurrentIndex(max(0, model_combo.findData(
+                self.s.get("offline_model", "standard")
+            )))
+            model_combo.currentIndexChanged.connect(
+                lambda: self._set("offline_model", model_combo.currentData())
+            )
+            hl.addWidget(model_combo)
+            remove = QPushButton("卸载")
+            remove.setObjectName("chip")
+            remove.clicked.connect(self._remove_high_offline)
+            hl.addWidget(remove)
+            card.body().addWidget(SettingRow(
+                "高质量离线包 · 已安装",
+                "M2M100 418M · 约 930 MB · 更自然，CPU 较慢",
+                high_row,
+            ))
+        else:
+            high_btn = QPushButton("安装 · 约 930 MB")
+            high_btn.setObjectName("chip")
+            high_btn.clicked.connect(self._install_high_offline)
+            card.body().addWidget(SettingRow(
+                "高质量离线包",
+                "M2M100 418M · 质量更好、CPU 较慢；按需在线下载，不随安装包分发",
+                high_btn,
+            ))
+        card.body().addWidget(hline())
         import_btn = QPushButton("导入本地模型包")
         import_btn.setObjectName("chip")
         import_btn.clicked.connect(self._import_offline)
@@ -2958,6 +3035,50 @@ class SettingsPage(QWidget):
         query = page.search_box.text().strip()
         if query:
             page.search(query)
+
+    def _install_high_offline(self):
+        if QMessageBox.question(
+            self, "高质量离线包",
+            "高质量模型约 930 MB，需要联网下载。\n"
+            "下载后占用较多磁盘和内存，确定继续吗？",
+        ) != QMessageBox.Yes:
+            return
+        dialog = QProgressDialog("正在准备高质量模型…", "取消", 0, 100, self)
+        dialog.setWindowTitle("高质量离线包")
+        dialog.setWindowModality(Qt.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setValue(0)
+        task = _ModelTask(high=True)
+        self._model_task = task
+        task.signals.progress.connect(
+            lambda value, text: (
+                dialog.setValue(value), dialog.setLabelText(text)
+            ) if dialog.isVisible() else None
+        )
+        task.signals.failed.connect(
+            lambda message: (
+                dialog.close(),
+                QMessageBox.warning(self, "安装失败", message),
+            )
+        )
+        task.signals.done.connect(
+            lambda _pairs: (
+                dialog.close(),
+                QMessageBox.information(self, "安装完成", "高质量离线模型已安装。"),
+                QTimer.singleShot(0, self.app.window.refresh_settings),
+            )
+        )
+        dialog.show()
+        QThreadPool.globalInstance().start(task)
+
+    def _remove_high_offline(self):
+        if QMessageBox.question(
+            self, "卸载高质量离线包", "确定卸载高质量模型吗？标准包不受影响。"
+        ) != QMessageBox.Yes:
+            return
+        local_translate.remove_high()
+        QTimer.singleShot(0, self.app.window.refresh_settings)
 
     def _install_offline(self, pairs):
         if not pairs:

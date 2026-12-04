@@ -464,6 +464,7 @@ def provider_name(code: str) -> str:
         "google": "Google 免费",
         "deepl": "DeepL",
         "local": "本地离线模型",
+        "local-high": "本地高质量模型",
     }.get(code, code)
 
 

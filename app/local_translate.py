@@ -17,6 +17,15 @@ from . import config
 
 MODEL_ROOT = os.path.join(config.DATA_DIR, "translate-models")
 _PAIRS = {"en_zh": ("en", "zh"), "zh_en": ("zh", "en")}
+_HIGH_DIR = os.path.join(MODEL_ROOT, "m2m100")
+_HIGH_FILES = ("model.bin", "sentencepiece.bpe.model", "shared_vocabulary.txt", "config.json")
+HIGH_URLS = {
+    name: [
+        "https://hf-mirror.com/michaelfeil/ct2fast-m2m100_418M/resolve/main/" + name,
+        "https://huggingface.co/michaelfeil/ct2fast-m2m100_418M/resolve/main/" + name,
+    ]
+    for name in _HIGH_FILES
+}
 _LOADED = {}
 _LOCK = threading.Lock()
 
@@ -53,6 +62,37 @@ def installed_size(pair: str) -> int:
             except OSError:
                 pass
     return total
+
+
+def high_installed() -> bool:
+    return all(os.path.isfile(os.path.join(_HIGH_DIR, name)) for name in _HIGH_FILES)
+
+
+def high_size() -> int:
+    if not high_installed():
+        return 0
+    return sum(os.path.getsize(os.path.join(_HIGH_DIR, name)) for name in _HIGH_FILES)
+
+
+def install_high_folder(folder: str):
+    """Validate and atomically install the M2M100 folder downloaded by the UI."""
+    for name in _HIGH_FILES:
+        if not os.path.isfile(os.path.join(folder, name)):
+            raise ValueError("高质量模型缺少文件：%s" % name)
+    os.makedirs(MODEL_ROOT, exist_ok=True)
+    staging = _HIGH_DIR + ".new"
+    shutil.rmtree(staging, ignore_errors=True)
+    os.makedirs(staging, exist_ok=True)
+    for name in _HIGH_FILES:
+        shutil.copy2(os.path.join(folder, name), os.path.join(staging, name))
+    shutil.rmtree(_HIGH_DIR, ignore_errors=True)
+    os.replace(staging, _HIGH_DIR)
+    release("m2m100")
+
+
+def remove_high():
+    release("m2m100")
+    shutil.rmtree(_HIGH_DIR, ignore_errors=True)
 
 
 def _safe_extract(zf: zipfile.ZipFile, dest: str):
@@ -160,6 +200,34 @@ def release(pair: str | None = None):
             _LOADED.pop(pair, None)
 
 
+def _high_translate(text: str, src: str, tgt: str):
+    if "m2m100" in _LOADED:
+        sp, tr = _LOADED["m2m100"]
+    else:
+        import ctranslate2
+        import sentencepiece as spm
+        sp = spm.SentencePieceProcessor(model_proto=open(
+            os.path.join(_HIGH_DIR, "sentencepiece.bpe.model"), "rb"
+        ).read())
+        tr = ctranslate2.Translator(
+            _HIGH_DIR, device="cpu", compute_type="int8",
+            inter_threads=2, intra_threads=2,
+        )
+        _LOADED["m2m100"] = (sp, tr)
+    tokens = ["__%s__" % src] + sp.encode(text, out_type=str) + ["</s>"]
+    out = tr.translate_batch(
+        [tokens], target_prefix=[["__%s__" % tgt]],
+        beam_size=2, max_decoding_length=512, repetition_penalty=1.05,
+    )[0].hypotheses[0]
+    words = []
+    for token in out:
+        if token in ("<s>", "</s>") or (token.startswith("__") and token.endswith("__")):
+            continue
+        words.append(token)
+    result = _strip_piece(sp.decode(words))
+    return result or None
+
+
 def translate(text: str, settings: dict | None = None):
     """Translate one sentence with the installed model; return None if absent."""
     text = (text or "").strip()
@@ -168,7 +236,19 @@ def translate(text: str, settings: dict | None = None):
     from . import online
 
     src = "zh" if online.has_cjk(text) else "en"
-    pair = "%s_%s" % (src, "en" if src == "zh" else "zh")
+    tgt = "en" if src == "zh" else "zh"
+    use_high = bool(settings and settings.get("offline_model") == "m2m100")
+    if use_high and high_installed():
+        try:
+            out = _high_translate(text, src, tgt)
+            if out:
+                return {
+                    "source": text, "text": out, "src": src, "tgt": tgt,
+                    "provider": "local-high", "error": "", "cached": False,
+                }
+        except Exception:
+            pass
+    pair = "%s_%s" % (src, tgt)
     if pair not in _PAIRS or not installed(pair):
         return None
     if settings is not None and not bool(settings.get("offline_enabled_" + pair, True)):
