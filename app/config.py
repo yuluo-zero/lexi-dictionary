@@ -12,7 +12,7 @@ import threading
 
 APP_NAME = "划词词典"
 APP_EN = "Lexi"
-VERSION = "1.6.4"
+VERSION = "1.6.5"
 
 _SECRET_KEYS = ("translate_key", "mw_collegiate_key", "mw_learners_key")
 
@@ -221,6 +221,7 @@ def startup_command() -> str:
     runner = pyw if os.path.exists(pyw) else sys.executable
     main = os.path.join(app_root(), "main.py")
     return '"%s" "%s" --autostart' % (runner, main)
+
 
 
 

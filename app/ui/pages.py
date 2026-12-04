@@ -2435,39 +2435,6 @@ class SettingsPage(QWidget):
             both.clicked.connect(lambda: self._install_offline(["en_zh", "zh_en"]))
             card.body().addWidget(both, 0, Qt.AlignLeft)
         card.body().addWidget(hline())
-        if local_translate.high_installed():
-            high_row = QWidget()
-            hl = QHBoxLayout(high_row)
-            hl.setContentsMargins(0, 0, 0, 0)
-            hl.setSpacing(8)
-            model_combo = NoWheelComboBox()
-            model_combo.addItem("标准包", "standard")
-            model_combo.addItem("高质量 M2M100", "m2m100")
-            model_combo.setCurrentIndex(max(0, model_combo.findData(
-                self.s.get("offline_model", "standard")
-            )))
-            model_combo.currentIndexChanged.connect(
-                lambda: self._set("offline_model", model_combo.currentData())
-            )
-            hl.addWidget(model_combo)
-            remove = QPushButton("卸载")
-            remove.setObjectName("chip")
-            remove.clicked.connect(self._remove_high_offline)
-            hl.addWidget(remove)
-            card.body().addWidget(SettingRow(
-                "高质量离线包 · 已安装",
-                "M2M100 418M · 约 930 MB · 更自然，CPU 较慢",
-                high_row,
-            ))
-        else:
-            high_btn = QPushButton("安装 · 约 930 MB")
-            high_btn.setObjectName("chip")
-            high_btn.clicked.connect(self._install_high_offline)
-            card.body().addWidget(SettingRow(
-                "高质量离线包",
-                "M2M100 418M · 质量更好、CPU 较慢；按需在线下载，不随安装包分发",
-                high_btn,
-            ))
         card.body().addWidget(hline())
         import_btn = QPushButton("导入本地模型包")
         import_btn.setObjectName("chip")
