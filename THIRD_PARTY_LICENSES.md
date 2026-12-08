@@ -17,6 +17,11 @@
 | FSRS (py-fsrs) | MIT | `LICENSES/FSRS-MIT.txt` |
 | readmdict | MIT | `LICENSES/READMDICT-MIT.txt` |
 | LZO decompressor | MIT | `LICENSES/READMDICT-MIT.txt` |
+| OPUS-MT / Argos Translate | CC BY 4.0 | 在线可选下载模型 |
+| CTranslate2 | MIT | 离线翻译推理运行时 |
+| SentencePiece | Apache 2.0 | 离线翻译分词器 |
+| Hy-MT2-1.8B-GGUF | Apache 2.0 | 在线可选下载高质量模型 |
+| llama.cpp | MIT | Hy-MT2 可选推理运行时 |
 
 ## ECDICT
 
@@ -71,6 +76,14 @@
 - 用途：读取用户导入的 MDict `.mdx` 文件
 - 说明：`lzo.py` 是基于 Dissect 的纯 Python LZO 解压实现，避免依赖 `python-lzo` 原生扩展
 - 完整文本：`LICENSES/READMDICT-MIT.txt`
+
+## 离线翻译模型与运行库
+
+- **OPUS-MT / Argos Translate**：CC BY 4.0，作为可选标准离线翻译包在线下载或本地导入。
+- **CTranslate2**：MIT License，用于标准离线包推理。
+- **SentencePiece**：Apache License 2.0，用于标准离线包分词。
+- **Hy-MT2-1.8B-GGUF**：Apache License 2.0，作为可选高质量离线包在线下载，不随基础安装包分发。
+- **llama.cpp**：MIT License，用于可选 Hy-MT2 高质量包推理。
 
 ## 在线词典服务
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import sys
 import traceback
@@ -19,14 +20,21 @@ from app import config
 
 def setup_logging():
     config.ensure_dirs()
+    handlers = [
+        RotatingFileHandler(
+            os.path.join(config.LOG_DIR, "app.log"),
+            maxBytes=2 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        )
+    ]
+    if sys.stderr is not None:
+        handlers.append(logging.StreamHandler())
     logging.basicConfig(
-        filename=os.path.join(config.LOG_DIR, "app.log"),
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        encoding="utf-8",
+        handlers=handlers,
     )
-    if sys.stderr is not None:
-        logging.getLogger().addHandler(logging.StreamHandler())
 
 
 def excepthook(exc_type, exc, tb):
@@ -64,7 +72,15 @@ def main() -> int:
     probe = QLocalSocket()
     probe.connectToServer(name)
     if probe.waitForConnected(250):
-        probe.write(b"show")
+        payload = b"show"
+        if "--search" in sys.argv:
+            try:
+                query = sys.argv[sys.argv.index("--search") + 1]
+                if query.strip():
+                    payload = b"search:" + query.encode("utf-8")
+            except (IndexError, ValueError):
+                pass
+        probe.write(payload)
         probe.waitForBytesWritten(250)
         probe.disconnectFromServer()
         return 0
@@ -83,7 +99,22 @@ def main() -> int:
         mode = "window" if startup_settings.get("autostart_show_window", False) else "ball"
     start_hidden = autostart and mode != "window"
     application = Application(app, start_hidden=start_hidden)
-    server.newConnection.connect(lambda: (server.nextPendingConnection(), application.show_window()))
+
+    def _on_ipc_connection():
+        sock = server.nextPendingConnection()
+        if not sock:
+            return
+        if not sock.bytesAvailable():
+            sock.waitForReadyRead(100)
+        raw = bytes(sock.readAll()).decode("utf-8", "replace").strip()
+        sock.disconnectFromServer()
+        sock.deleteLater()
+        if raw.startswith("search:"):
+            application.lookup_word(raw[7:])
+        else:
+            application.show_window()
+
+    server.newConnection.connect(_on_ipc_connection)
 
     if "--search" in sys.argv:
         try:

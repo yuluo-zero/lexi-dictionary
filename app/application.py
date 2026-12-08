@@ -249,6 +249,7 @@ class Application(QObject):
         self.window.activateWindow()
         self.bubble.hide_animated()
         self.marker.hide_marker()
+        self.watcher.set_watch_keys(False)
 
     def show_settings(self):
         self.show_window()
@@ -289,7 +290,11 @@ class Application(QObject):
         if not self.settings.get("history_enabled", True):
             return
         try:
-            self.store.add_history(res.get("query", ""), res.get("kind", ""), res.get("brief", ""))
+            keep = int(self.settings.get("max_history", 800) or 800)
+            self.store.add_history(
+                res.get("query", ""), res.get("kind", ""), res.get("brief", ""),
+                max_history=keep,
+            )
         except Exception:
             log.exception("history")
         if self.window.pages.currentIndex() == 2:
@@ -342,6 +347,7 @@ class Application(QObject):
             title = text.replace("\n", " ")
             if len(title) > 26:
                 title = title[:26] + "…"
+            self.watcher.set_watch_keys(True)
             self.marker.show_at(
                 QPoint(x, y), text, title, "", "选中的是一段文字，点开查看翻译"
             )
@@ -384,6 +390,7 @@ class Application(QObject):
             self._bubble_source_kind = "local"
         else:
             self._bubble_source_kind = ""
+        self.watcher.set_watch_keys(True)
         self.marker.show_at(QPoint(x, y), text, text, phonetic, brief)
 
     def _bubble_payload(self, word: str):
@@ -478,6 +485,7 @@ class Application(QObject):
         m = self.marker
         if not m.query:
             return
+        timeout_s = float(self.settings.get("bubble_timeout_s", 8) or 8)
         if classify(m.query) == "sentence":
             self._sentence_seq += 1
             self._sentence_text = m.query
@@ -487,23 +495,34 @@ class Application(QObject):
                 m.pos(),
                 source="在线翻译",
                 side=self.settings.get("bubble_side", "right"),
+                timeout_s=timeout_s,
             )
             self._start_sentence_translation(m.query)
             m.hide_marker()
+            self.watcher.set_watch_keys(False)
             return
         self.bubble.show_for(
             m.query, m.title, m.phonetic, m.brief, m.pos(), source=self._bubble_source,
             side=self.settings.get("bubble_side", "right"),
+            timeout_s=timeout_s,
         )
         self.bubble.set_wordbook_state(self.store.has_word(m.query))
         if self._bubble_pending_online:
             self._start_bubble_online(m.query)
         m.hide_marker()
+        self.watcher.set_watch_keys(False)
 
     def _start_sentence_translation(self, text: str):
         self._sentence_done = False
         seq = self._sentence_seq
-        QTimer.singleShot(15000, lambda: self._sentence_timeout(seq))
+        timeout_ms = 20000
+        try:
+            from . import local_translate
+            if self.settings.get("offline_model") == "high" and local_translate.high_installed():
+                timeout_ms = 45000
+        except Exception:
+            pass
+        QTimer.singleShot(timeout_ms, lambda: self._sentence_timeout(seq))
         job = _SentenceJob(text, seq, dict(self.settings), self._sentence_signals)
         QThreadPool.globalInstance().start(job)
 
@@ -520,6 +539,7 @@ class Application(QObject):
         label = {
             "mymemory": "MyMemory", "google": "Google",
             "deepl": "DeepL", "local": "本地离线翻译",
+            "local-high": "本地离线翻译 · Hy-MT2",
         }.get(provider, "在线翻译")
         if (data or {}).get("error"):
             err = str(data["error"])
@@ -752,6 +772,7 @@ class Application(QObject):
     def _on_key_pressed(self):
         if self.marker.isVisible():
             self.marker.hide_marker()
+        self.watcher.set_watch_keys(False)
 
     def _on_plain_click(self):
         self.watcher.reset_dedupe()
@@ -774,6 +795,7 @@ class Application(QObject):
         if self.bubble.isVisible() and self.bubble.geometry().contains(point):
             return
         self.marker.hide_marker()
+        self.watcher.set_watch_keys(False)
 
     # ------------------------------------------------------------------ speech
     def speak(self, text: str, accent: str | None = None):
@@ -956,8 +978,8 @@ class Application(QObject):
     def clear_tts_cache(self) -> int:
         return online.clear_tts_cache()
 
-    def provider_label(self) -> str:
-        return online.provider_name(self.settings.get("translate_provider", "mymemory"))
+    def provider_label(self, code: str | None = None) -> str:
+        return online.provider_name(code or self.settings.get("translate_provider", "mymemory"))
 
     def test_translate(self) -> str:
         res = online.translate("Hello, world. 今天天气真好。", self.settings)

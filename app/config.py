@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -12,13 +13,34 @@ import threading
 
 APP_NAME = "划词词典"
 APP_EN = "Lexi"
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 
+_log = logging.getLogger(__name__)
 _SECRET_KEYS = ("translate_key", "mw_collegiate_key", "mw_learners_key")
 
 
 class _DataBlob(ctypes.Structure):
     _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+
+if sys.platform == "win32":
+    try:
+        _crypt32 = ctypes.windll.crypt32
+        _kernel32 = ctypes.windll.kernel32
+        _crypt32.CryptProtectData.argtypes = [
+            ctypes.POINTER(_DataBlob), ctypes.c_wchar_p, ctypes.POINTER(_DataBlob),
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(_DataBlob),
+        ]
+        _crypt32.CryptProtectData.restype = ctypes.c_int
+        _crypt32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(_DataBlob), ctypes.c_void_p, ctypes.POINTER(_DataBlob),
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(_DataBlob),
+        ]
+        _crypt32.CryptUnprotectData.restype = ctypes.c_int
+        _kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        _kernel32.LocalFree.restype = ctypes.c_void_p
+    except Exception:
+        pass
 
 
 def _protect_text(text: str) -> str:
@@ -29,20 +51,21 @@ def _protect_text(text: str) -> str:
         return text
     try:
         raw = text.encode("utf-8")
-        in_blob = _DataBlob(len(raw), ctypes.cast(
-            ctypes.create_string_buffer(raw), ctypes.POINTER(ctypes.c_byte)
-        ))
+        buf = ctypes.create_string_buffer(raw)
+        in_blob = _DataBlob(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_byte)))
         out_blob = _DataBlob()
         if not ctypes.windll.crypt32.CryptProtectData(
             ctypes.byref(in_blob), None, None, None, None, 1, ctypes.byref(out_blob)
         ):
+            _log.warning("CryptProtectData failed; secret not encrypted")
             return text
         try:
             data = ctypes.string_at(out_blob.pbData, out_blob.cbData)
             return "dpapi:" + base64.b64encode(data).decode("ascii")
         finally:
             ctypes.windll.kernel32.LocalFree(out_blob.pbData)
-    except Exception:
+    except Exception as exc:
+        _log.warning("DPAPI protect failed: %s", exc)
         return text
 
 
@@ -51,9 +74,8 @@ def _unprotect_text(text: str) -> str:
         return text
     try:
         raw = base64.b64decode(text[6:])
-        in_blob = _DataBlob(len(raw), ctypes.cast(
-            ctypes.create_string_buffer(raw), ctypes.POINTER(ctypes.c_byte)
-        ))
+        buf = ctypes.create_string_buffer(raw)
+        in_blob = _DataBlob(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_byte)))
         out_blob = _DataBlob()
         if not ctypes.windll.crypt32.CryptUnprotectData(
             ctypes.byref(in_blob), None, None, None, None, 1, ctypes.byref(out_blob)
@@ -150,9 +172,12 @@ DEFAULTS = {
     "source_datamuse": True,        # 在线同义词
     "target_exam": "",              # zk/gk/cet4/cet6/ky/toefl/ielts/gre
     # translation
-    "translate_provider": "mymemory",   # mymemory | google | deepl
+    "translate_provider": "mymemory",   # mymemory | google | deepl | local
     "translate_key": "",
     "deepl_endpoint": "https://api-free.deepl.com/v2/translate",
+    "offline_model": "standard",        # standard | high
+    "offline_enabled_en_zh": True,
+    "offline_enabled_zh_en": True,
     # pronunciation
     "tts_online": True,
     "tts_system": True,

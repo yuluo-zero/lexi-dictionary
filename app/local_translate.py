@@ -6,6 +6,7 @@ user installs only the direction(s) they need from the model centre.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -15,6 +16,8 @@ import threading
 import zipfile
 
 from . import config
+
+log = logging.getLogger(__name__)
 
 MODEL_ROOT = os.path.join(config.DATA_DIR, "translate-models")
 _PAIRS = {"en_zh": ("en", "zh"), "zh_en": ("zh", "en")}
@@ -88,20 +91,70 @@ def high_size() -> int:
     return total
 
 
+def check_disk_space(required_bytes: int, path: str = MODEL_ROOT) -> tuple[bool, int]:
+    """Return (enough, free_bytes) for the volume containing *path*."""
+    probe = os.path.abspath(path)
+    while probe and not os.path.exists(probe):
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    try:
+        free = shutil.disk_usage(probe or os.path.abspath(".")).free
+    except OSError:
+        return True, 0
+    return free >= required_bytes, free
+
+
+def validate_gguf(path: str) -> bool:
+    """Basic integrity check: file exists, >= 1 MB, starts with GGUF magic."""
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) < 1024 * 1024:
+            return False
+        with open(path, "rb") as f:
+            return f.read(4) == b"GGUF"
+    except OSError:
+        return False
+
+
+def _atomic_swap_dir(staging: str, dest: str):
+    """Replace *dest* with *staging*, rolling back if the swap fails."""
+    backup = dest + ".old"
+    if os.path.exists(backup):
+        shutil.rmtree(backup, ignore_errors=True)
+    had_dest = os.path.exists(dest)
+    if had_dest:
+        os.replace(dest, backup)
+    try:
+        os.replace(staging, dest)
+    except Exception:
+        if had_dest and os.path.exists(backup) and not os.path.exists(dest):
+            try:
+                os.replace(backup, dest)
+            except OSError:
+                pass
+        raise
+    if os.path.exists(backup):
+        shutil.rmtree(backup, ignore_errors=True)
+
+
 def install_high_pack(path: str):
     """Install a pack containing model.gguf and llama runtime."""
     os.makedirs(MODEL_ROOT, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="lexi-high-", dir=MODEL_ROOT)
+    staging = _HIGH_DIR + ".new"
     try:
         with zipfile.ZipFile(path) as zf:
+            if zf.testzip() is not None:
+                raise ValueError("压缩包损坏")
             _safe_extract(zf, tmp)
         model = None
         for root, _dirs, files in os.walk(tmp):
             if _HIGH_MODEL in files:
                 model = os.path.join(root, _HIGH_MODEL)
                 break
-        if not model:
-            raise ValueError("Hy-MT2 高质量包缺少 model.gguf")
+        if not model or not validate_gguf(model):
+            raise ValueError("Hy-MT2 高质量包缺少或损坏了 model.gguf")
         exe = None
         for root, _dirs, files in os.walk(tmp):
             if "llama-completion.exe" in files:
@@ -109,32 +162,62 @@ def install_high_pack(path: str):
                 break
         if not exe:
             raise ValueError("Hy-MT2 高质量包缺少 llama.cpp 运行时")
-        staging = _HIGH_DIR + ".new"
+        release("high")
         shutil.rmtree(staging, ignore_errors=True)
         os.makedirs(staging, exist_ok=True)
         shutil.copy2(model, os.path.join(staging, _HIGH_MODEL))
         shutil.copytree(os.path.dirname(exe), os.path.join(staging, "llama"),
                         dirs_exist_ok=True)
-        shutil.rmtree(_HIGH_DIR, ignore_errors=True)
-        os.replace(staging, _HIGH_DIR)
+        _atomic_swap_dir(staging, _HIGH_DIR)
         release("high")
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def install_high_model(path: str):
+def install_high_model(path: str, move: bool = False):
     """Install the GGUF model without touching the llama runtime."""
+    if not validate_gguf(path):
+        raise ValueError("下载的 Hy-MT2 模型文件不完整或已损坏")
     os.makedirs(_HIGH_DIR, exist_ok=True)
+    release("high")
     target = os.path.join(_HIGH_DIR, _HIGH_MODEL)
-    shutil.copy2(path, target + ".new")
-    os.replace(target + ".new", target)
+    tmp_target = target + ".new"
+    same_drive = (
+        os.path.splitdrive(os.path.abspath(path))[0].lower()
+        == os.path.splitdrive(os.path.abspath(target))[0].lower()
+    )
+    if move and same_drive:
+        os.replace(path, target)
+        return
+    try:
+        shutil.copy2(path, tmp_target)
+        os.replace(tmp_target, target)
+        if move:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+    except Exception:
+        try:
+            if os.path.exists(tmp_target):
+                os.unlink(tmp_target)
+        except OSError:
+            pass
+        raise
 
 
 def install_high_runtime(path: str):
     """Extract a llama.cpp zip and install its runtime beside the GGUF."""
+    os.makedirs(MODEL_ROOT, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="lexi-llama-", dir=MODEL_ROOT)
+    staging = _HIGH_DIR + ".runtime.new"
     try:
         with zipfile.ZipFile(path) as zf:
+            if zf.testzip() is not None:
+                raise ValueError("llama.cpp 运行包损坏")
             _safe_extract(zf, tmp)
         exe = None
         for root, _dirs, files in os.walk(tmp):
@@ -143,13 +226,15 @@ def install_high_runtime(path: str):
                 break
         if not exe:
             raise ValueError("llama.cpp 运行包缺少 llama-completion.exe")
+        release("high")
         os.makedirs(_HIGH_DIR, exist_ok=True)
-        staging = _HIGH_DIR + ".runtime.new"
         shutil.rmtree(staging, ignore_errors=True)
         os.makedirs(staging, exist_ok=True)
         shutil.copytree(os.path.dirname(exe), staging, dirs_exist_ok=True)
-        shutil.rmtree(os.path.join(_HIGH_DIR, "llama"), ignore_errors=True)
-        os.replace(staging, os.path.join(_HIGH_DIR, "llama"))
+        _atomic_swap_dir(staging, os.path.join(_HIGH_DIR, "llama"))
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -203,8 +288,11 @@ def install_archive(path: str) -> str:
     """Install an Argos `.argosmodel` / zip package. Returns the pair name."""
     os.makedirs(MODEL_ROOT, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="lexi-model-", dir=MODEL_ROOT)
+    staging = ""
     try:
         with zipfile.ZipFile(path) as zf:
+            if zf.testzip() is not None:
+                raise ValueError("模型压缩包损坏")
             _safe_extract(zf, tmp)
         base = _find_model_dir(tmp)
         if not base:
@@ -212,15 +300,18 @@ def install_archive(path: str) -> str:
         pair = _pair_for_dir(base, os.path.basename(path))
         dest = model_path(pair)
         staging = dest + ".new"
+        release(pair)
         if os.path.isdir(staging):
             shutil.rmtree(staging, ignore_errors=True)
         os.makedirs(staging, exist_ok=True)
         shutil.copytree(base, staging, dirs_exist_ok=True)
-        if os.path.isdir(dest):
-            shutil.rmtree(dest, ignore_errors=True)
-        os.replace(staging, dest)
+        _atomic_swap_dir(staging, dest)
         release(pair)
         return pair
+    except Exception:
+        if staging:
+            shutil.rmtree(staging, ignore_errors=True)
+        raise
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -236,24 +327,25 @@ def _strip_piece(text: str) -> str:
 
 
 def _load(pair: str):
-    if pair in _LOADED:
+    with _LOCK:
+        if pair in _LOADED:
+            return _LOADED[pair]
+        if not installed(pair):
+            return None
+        try:
+            import ctranslate2
+            import sentencepiece as spm
+        except Exception as exc:
+            raise RuntimeError("缺少本地翻译运行库：%s" % exc)
+        base = model_path(pair)
+        with open(os.path.join(base, "sentencepiece.model"), "rb") as f:
+            sp = spm.SentencePieceProcessor(model_proto=f.read())
+        tr = ctranslate2.Translator(
+            os.path.join(base, "model"), device="cpu", compute_type="int8",
+            inter_threads=2, intra_threads=2,
+        )
+        _LOADED[pair] = (sp, tr)
         return _LOADED[pair]
-    if not installed(pair):
-        return None
-    try:
-        import ctranslate2
-        import sentencepiece as spm
-    except Exception as exc:
-        raise RuntimeError("缺少本地翻译运行库：%s" % exc)
-    base = model_path(pair)
-    with open(os.path.join(base, "sentencepiece.model"), "rb") as f:
-        sp = spm.SentencePieceProcessor(model_proto=f.read())
-    tr = ctranslate2.Translator(
-        os.path.join(base, "model"), device="cpu", compute_type="int8",
-        inter_threads=2, intra_threads=2,
-    )
-    _LOADED[pair] = (sp, tr)
-    return _LOADED[pair]
 
 
 def release(pair: str | None = None):
@@ -279,13 +371,19 @@ def _high_translate(text: str, src: str, tgt: str):
         "<|im_start|>user\n" + instruction + "\n\n" + text + "<|im_end|>\n"
         "<|im_start|>assistant\n"
     )
+    max_tokens = min(1024, max(256, len(text) * 2))
+    timeout = max(30, min(90, 20 + len(text) // 10))
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     proc = subprocess.run(
-        [exe, "-m", model, "-p", prompt, "-n", "128", "--temp", "0",
+        [exe, "-m", model, "-p", prompt, "-n", str(max_tokens), "--temp", "0",
          "--no-conversation"],
         cwd=os.path.dirname(exe), capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=30, creationflags=flags,
+        encoding="utf-8", errors="replace", timeout=timeout, creationflags=flags,
     )
+    if proc.returncode != 0:
+        err_tail = (proc.stderr or "").strip()[-240:]
+        log.warning("llama-completion failed (code=%s): %s", proc.returncode, err_tail)
+        return None
     raw = proc.stdout or ""
     if "<|im_start|>assistant" in raw:
         raw = raw.split("<|im_start|>assistant", 1)[1]

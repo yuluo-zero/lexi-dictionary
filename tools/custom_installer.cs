@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
@@ -187,9 +188,38 @@ namespace LexiSetup
 
     internal static class Installer
     {
+        private static void StopRunningInstances(string dest)
+        {
+            string destPrefix = dest.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            foreach (string procName in new[] { "LexiDictionary", "pythonw", "python" })
+            {
+                try
+                {
+                    foreach (Process p in Process.GetProcessesByName(procName))
+                    {
+                        try
+                        {
+                            string exe = p.MainModule != null ? p.MainModule.FileName : "";
+                            if (!string.IsNullOrEmpty(exe) &&
+                                exe.StartsWith(destPrefix, StringComparison.OrdinalIgnoreCase))
+                            {
+                                p.Kill();
+                                p.WaitForExit(2000);
+                            }
+                        }
+                        catch { }
+                        finally { p.Dispose(); }
+                    }
+                }
+                catch { }
+            }
+        }
+
         public static void Extract(string dest, bool noDesktop, Action<string> progress)
         {
             dest = Path.GetFullPath(dest);
+            string destWithSep = dest.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            StopRunningInstances(dest);
             Directory.CreateDirectory(dest);
             Assembly asm = Assembly.GetExecutingAssembly();
             using (Stream zs = asm.GetManifestResourceStream("payload.zip"))
@@ -210,7 +240,7 @@ namespace LexiSetup
                             if (File.Exists(existing)) continue;
                         }
                         string outPath = Path.GetFullPath(Path.Combine(dest, rel));
-                        if (!outPath.StartsWith(dest, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!outPath.StartsWith(destWithSep, StringComparison.OrdinalIgnoreCase)) continue;
                         string parent = Path.GetDirectoryName(outPath);
                         if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
                         if (File.Exists(outPath)) File.Delete(outPath);
@@ -288,17 +318,23 @@ namespace LexiSetup
         {
             string cmd =
                 "@echo off\r\n" +
-                "taskkill /f /im LexiDictionary.exe >nul 2>&1\r\n" +
-                "rmdir /s /q \"%~dp0app\" 2>nul\r\n" +
-                "rmdir /s /q \"%~dp0runtime\" 2>nul\r\n" +
-                "del \"%~dp0main.py\" 2>nul\r\n" +
-                "del \"%~dp0LexiDictionary.exe\" 2>nul\r\n" +
-                "del \"%~dp0start.cmd\" 2>nul\r\n" +
-                "del \"%~dp0start.vbs\" 2>nul\r\n" +
-                "del \"%~dp0uninstall.cmd\" 2>nul\r\n" +
+                "setlocal\r\n" +
+                "set \"APP_DIR=%~dp0\"\r\n" +
+                "if \"%APP_DIR:~-1%\"==\"\\\" set \"APP_DIR=%APP_DIR:~0,-1%\"\r\n" +
+                "powershell -NoProfile -Command \"Get-Process LexiDictionary,pythonw,python -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith('%APP_DIR%\\', [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue\" >nul 2>&1\r\n" +
+                "timeout /t 1 /nobreak >nul\r\n" +
+                "rmdir /s /q \"%APP_DIR%\\app\" 2>nul\r\n" +
+                "rmdir /s /q \"%APP_DIR%\\runtime\" 2>nul\r\n" +
+                "rmdir /s /q \"%APP_DIR%\\readmdict\" 2>nul\r\n" +
+                "rmdir /s /q \"%APP_DIR%\\LICENSES\" 2>nul\r\n" +
+                "del /f /q \"%APP_DIR%\\main.py\" \"%APP_DIR%\\lzo.py\" \"%APP_DIR%\\LexiDictionary.exe\" \"%APP_DIR%\\start.cmd\" \"%APP_DIR%\\start.vbs\" \"%APP_DIR%\\README.txt\" \"%APP_DIR%\\LICENSE\" \"%APP_DIR%\\THIRD_PARTY_LICENSES.md\" 2>nul\r\n" +
+                "rmdir /s /q \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\划词词典\" 2>nul\r\n" +
+                "powershell -NoProfile -Command \"$sh=New-Object -ComObject WScript.Shell; foreach($f in @([Environment]::GetFolderPath('DesktopDirectory')+'\\划词词典.lnk',[Environment]::GetFolderPath('DesktopDirectory')+'\\划词词典（安装版）.lnk')){ if(Test-Path $f){ try{ if($sh.CreateShortcut($f).TargetPath.StartsWith('%APP_DIR%\\',[System.StringComparison]::OrdinalIgnoreCase)){ Remove-Item -Force $f } }catch{} } }; $run='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; try{ $v=(Get-ItemProperty -Path $run -Name 'LexiDictStartup' -ErrorAction SilentlyContinue).LexiDictStartup; if($v -and $v -like '*%APP_DIR%*'){ Remove-ItemProperty -Path $run -Name 'LexiDictStartup' -ErrorAction SilentlyContinue } }catch{}\" >nul 2>&1\r\n" +
+                "reg delete \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LexiDictionary\" /f >nul 2>&1\r\n" +
+                "del /f /q \"%~f0\" 2>nul\r\n" +
                 "echo 已卸载。data 文件夹保留，可手动删除。\r\n" +
                 "pause\r\n";
-            File.WriteAllText(Path.Combine(dir, "uninstall.cmd"), cmd, System.Text.Encoding.Default);
+            File.WriteAllText(Path.Combine(dir, "uninstall.cmd"), cmd, new System.Text.UTF8Encoding(false));
         }
 
         private static void RegisterUninstall(string dir)
@@ -307,7 +343,7 @@ namespace LexiSetup
             {
                 if (k == null) return;
                 k.SetValue("DisplayName", "划词词典");
-                k.SetValue("DisplayVersion", "1.7.0");
+                k.SetValue("DisplayVersion", "1.7.1");
                 k.SetValue("Publisher", "雨落降零度");
                 k.SetValue("InstallLocation", dir);
                 k.SetValue("DisplayIcon", Path.Combine(dir, "LexiDictionary.exe"));

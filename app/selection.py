@@ -374,7 +374,11 @@ class ClipboardSnapshot:
     def restore(self):
         if not self.text and not self.items and not self.bitmap:
             return False
-        return _set_clipboard(self.text, self.items, self.bitmap)
+        ok = _set_clipboard(self.text, self.items, self.bitmap)
+        if ok:
+            # Ownership of self.bitmap transferred to the clipboard.
+            self.bitmap = None
+        return ok
 
     def discard(self):
         if self.bitmap:
@@ -409,6 +413,7 @@ class SelectionWatcher(QObject):
         self._down_pid = 0
         self._down_name = ""
         self._enabled = True
+        self._watch_keys = False
         self.allow_hwnd = 0
         self.titlebar_h = 46
         self.sidebar_w = 214
@@ -435,6 +440,9 @@ class SelectionWatcher(QObject):
         self._enabled = on
         if on and not (self._thread and self._thread.is_alive()):
             self.start()
+
+    def set_watch_keys(self, on: bool):
+        self._watch_keys = bool(on)
 
     def reset_dedupe(self):
         self._last_text = ""
@@ -473,10 +481,8 @@ class SelectionWatcher(QObject):
                             self._down_hwnd, ctypes.byref(_dp)
                         )
                         self._down_pid = int(_dp.value)
-                        self._down_name = _process_name(self._down_pid) or ""
                         if is_double:
                             self._double_until = now + 0.6
-                            log.info("double-click detected")
                         self._down = (ms.pt.x, ms.pt.y, now, is_double)
                     elif w_param == WM_LBUTTONDBLCLK:
                         ms = ctypes.cast(l_param, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
@@ -487,7 +493,6 @@ class SelectionWatcher(QObject):
                         # Double-click selects a word without a drag; queue it
                         # directly so the marker still appears if the final
                         # button-up event is swallowed by the target app.
-                        log.info("double-click queued")
                         self._queue.put((ms.pt.x, ms.pt.y, 0, True))
                     elif w_param == WM_LBUTTONUP:
                         self._on_up()
@@ -499,7 +504,7 @@ class SelectionWatcher(QObject):
 
         def key_callback(n_code, w_param, l_param):
             try:
-                if n_code >= 0 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                if self._watch_keys and n_code >= 0 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
                     self.key_pressed.emit()
             except Exception:
                 pass
@@ -583,11 +588,12 @@ class SelectionWatcher(QObject):
         pid = wintypes.DWORD(0)
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         name = _process_name(pid.value) or ""
+        down_name = _process_name(self._down_pid) if self._down_pid else ""
         wps_suite = {"wps.exe", "wpspdf.exe", "et.exe", "wpp.exe", "wpscloudsvr.exe", "wpscenter.exe"}
         same_app = bool(self._down_pid and pid.value == self._down_pid)
         if not double and self._down_hwnd and int(hwnd or 0) != self._down_hwnd:
             if not same_app and not (
-                name.lower() in wps_suite or self._down_name.lower() in wps_suite
+                name.lower() in wps_suite or down_name.lower() in wps_suite
             ):
                 log.info("selection skipped: cross-window drag")
                 return
@@ -637,43 +643,45 @@ class SelectionWatcher(QObject):
         snap = ClipboardSnapshot()
         restore = bool(self.settings().get("restore_clipboard", True))
         snap.save()
-        if snap.incomplete:
-            log.info("selection skipped: cannot snapshot clipboard safely")
-            snap.discard()
-            return
-        def read_copy(seq):
-            send_ctrl_c()
-            end = time.time() + 0.6
-            value = ""
-            stable_count = 0
-            while time.time() < end:
-                if user32.GetClipboardSequenceNumber() != seq:
-                    current = clipboard_text()
-                    if current:
-                        if current == value:
-                            stable_count += 1
-                            if stable_count >= 2:
-                                break
-                        else:
-                            stable_count = 0
-                            value = current
-                time.sleep(0.015)
-            if not value:
-                value = clipboard_text()
-            return value
+        try:
+            if snap.incomplete:
+                log.info("selection skipped: cannot snapshot clipboard safely")
+                return
+            def read_copy(seq):
+                send_ctrl_c()
+                end = time.time() + 0.6
+                value = ""
+                stable_count = 0
+                while time.time() < end:
+                    if user32.GetClipboardSequenceNumber() != seq:
+                        current = clipboard_text()
+                        if current:
+                            if current == value:
+                                stable_count += 1
+                                if stable_count >= 2:
+                                    break
+                            else:
+                                stable_count = 0
+                                value = current
+                    time.sleep(0.015)
+                if not value:
+                    value = clipboard_text()
+                return value
 
-        text = read_copy(seq0)
-        if not text:
-            # Some apps (and a fast double-click) need a second attempt.
-            time.sleep(0.12)
-            text = read_copy(user32.GetClipboardSequenceNumber())
-        seq_after = user32.GetClipboardSequenceNumber()
-        if restore and text:
-            time.sleep(0.04)
-            # Only put the old text back if our Ctrl+C really produced this text
-            # and the user has not copied anything newer in the meantime.
-            if seq_after == user32.GetClipboardSequenceNumber() and clipboard_text() == text:
-                snap.restore()
+            text = read_copy(seq0)
+            if not text:
+                # Some apps (and a fast double-click) need a second attempt.
+                time.sleep(0.12)
+                text = read_copy(user32.GetClipboardSequenceNumber())
+            seq_after = user32.GetClipboardSequenceNumber()
+            if restore and text:
+                time.sleep(0.04)
+                # Only put the old text back if our Ctrl+C really produced this text
+                # and the user has not copied anything newer in the meantime.
+                if seq_after == user32.GetClipboardSequenceNumber() and clipboard_text() == text:
+                    snap.restore()
+        finally:
+            snap.discard()
         text = (text or "").strip("\x00\r\n\t ")
         text = "".join(ch for ch in text if ch >= " " or ch in "\n\t")
         text = text.strip()

@@ -33,6 +33,11 @@ class Store:
 
     def _init(self):
         with self._lock:
+            try:
+                self.con.execute("PRAGMA journal_mode=WAL;")
+                self.con.execute("PRAGMA synchronous=NORMAL;")
+            except sqlite3.Error:
+                pass
             self.con.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS history(
@@ -104,11 +109,12 @@ class Store:
             self.con.commit()
 
     # ------------------------------------------------------------------ history
-    def add_history(self, text: str, kind: str, brief: str = ""):
+    def add_history(self, text: str, kind: str, brief: str = "", max_history: int = 800):
         text = text.strip()
         if not text:
             return
         now = int(time.time())
+        keep = max(1, int(max_history or 800))
         with self._lock:
             last = self.con.execute("SELECT id,text,ts FROM history ORDER BY id DESC LIMIT 1").fetchone()
             if last and last["text"] == text and now - last["ts"] < 600:
@@ -117,7 +123,6 @@ class Store:
                 self.con.execute(
                     "INSERT INTO history(text,kind,brief,ts) VALUES(?,?,?,?)", (text, kind, brief, now)
                 )
-            keep = int(config.load_settings().get("max_history", 800) or 800)
             self.con.execute(
                 "DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT ?)",
                 (keep,),

@@ -6,13 +6,13 @@
 
 ![宣传片封面](docs/media/cover_v3.png)
 
-[▶ 60 秒宣传片](docs/media/lexi_promo_v4.mp4) · [B站](https://www.bilibili.com/video/BV1ssW465EsA)
+[▶ 60 秒宣传片（B站）](https://www.bilibili.com/video/BV1ssW465EsA)
 
 ## 功能
 
 - **划词即查**：全局划词，只在选中文字后出现小标志
 - **多来源**：ECDICT、WordNet、CC-CEDICT 离线；有道、柯林斯、Merriam-Webster、Datamuse 在线
-- **中英 / 英英 / 整句翻译**
+- **中英 / 英英 / 整句翻译**：在线优先（MyMemory / Google / DeepL），支持离线包（OPUS-MT 标准包、可选 Hy-MT2-1.8B 高质量包）
 - **生词本 + FSRS-6**：忘记 / 模糊 / 记得 / 简单，按记忆状态安排复习
 - **悬浮球**：快捷搜索、待复习角标、贴边收起
 - **查询历史**：可勾选删除，也可一键清空
@@ -36,12 +36,12 @@ Windows 10/11 64 位，解压即用，不需要装 Python，也不需要管理�
 
 **[下载最新版](https://github.com/yuluo-zero/lexi-dictionary/releases/latest)**
 
-- 安装版：`LexiDictionary-Setup-v1.7.0.exe`，双击安装，创建快捷方式
-- 便携版：`lexi-dictionary-portable-v1.7.0.zip`，解压后双击 `LexiDictionary.exe`
+- 安装版：`LexiDictionary-Setup-v1.7.1.exe`，双击安装，创建快捷方式
+- 便携版：`lexi-dictionary-portable-v1.7.1.zip`，解压后双击 `LexiDictionary.exe`
 
 ### 安装版
 
-1. 下载 `LexiDictionary-Setup-v1.7.0.exe`
+1. 下载 `LexiDictionary-Setup-v1.7.1.exe`
 2. 双击运行，按提示选择安装位置
 3. 安装完成后从开始菜单或桌面启动
 4. 数据保存在安装目录的 `data/`
@@ -50,7 +50,7 @@ Windows 10/11 64 位，解压即用，不需要装 Python，也不需要管理�
 
 ### 便携版使用
 
-1. 下载 `lexi-dictionary-portable-v1.7.0.zip`（约 193 MB）
+1. 下载 `lexi-dictionary-portable-v1.7.1.zip`（约 193 MB）
 2. 如果 Windows 提示「已阻止此文件」或「来自网络」：
    - 先右键 ZIP → 属性 → 勾选「解除锁定」→ 再解压
    - 或解压后在 PowerShell 运行：

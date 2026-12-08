@@ -1,6 +1,6 @@
 #define AppName "划词词典"
 #define AppNameEn "Lexi Dictionary"
-#define AppVersion "1.2.4"
+#define AppVersion "1.7.1"
 #define AppPublisher "雨落降零度"
 #define AppURL "https://github.com/yuluo-zero/lexi-dictionary"
 #define Launcher "LexiDictionary.exe"
@@ -36,7 +36,7 @@ ShowLanguageDialog=no
 CloseApplications=yes
 RestartApplications=no
 UsePreviousAppDir=yes
-VersionInfoVersion=1.2.4.0
+VersionInfoVersion=1.7.1.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} 安装程序
 VersionInfoProductName={#AppName}

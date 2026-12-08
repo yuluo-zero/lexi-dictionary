@@ -141,6 +141,7 @@ class Bubble(QWidget):
         self._sentence_mode = False
         self._sentence_expanded = False
         self._hovered_once = False
+        self._timeout_s = 8.0
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.hide_animated)
@@ -191,7 +192,9 @@ class Bubble(QWidget):
         self._apply_book_style()
 
     def show_for(self, query: str, title: str, phonetic: str, brief: str, pos: QPoint,
-                 source: str = "", side: str = "right"):
+                 source: str = "", side: str = "right", timeout_s: float | None = None):
+        if timeout_s is not None:
+            self._timeout_s = max(1.0, float(timeout_s))
         self._word = query
         self._sentence_mode = False
         self._sentence_expanded = False
@@ -247,7 +250,7 @@ class Bubble(QWidget):
         self.setWindowOpacity(0.0)
         self.show()
         self.raise_()
-        self._timer.start(int(settings_timeout() * 1000))
+        self._timer.start(int(self._timeout_s * 1000))
         self._fade(1.0)
         self._pos_anim = QPropertyAnimation(self, b"pos", self)
         self._pos_anim.setDuration(140)
@@ -257,7 +260,9 @@ class Bubble(QWidget):
         self._pos_anim.start()
 
     def show_sentence(self, original: str, translation: str, pos: QPoint,
-                      source: str = "在线翻译", side: str = "right"):
+                      source: str = "在线翻译", side: str = "right", timeout_s: float | None = None):
+        if timeout_s is not None:
+            self._timeout_s = max(1.0, float(timeout_s))
         self._word = original
         self._sentence_mode = True
         self._sentence_expanded = False
@@ -282,7 +287,7 @@ class Bubble(QWidget):
         self.apply_theme()
         self._layout_sentence()
         self._place_near(pos, side)
-        self._timer.start(max(30000, int(settings_timeout() * 1000)))
+        self._timer.start(max(30000, int(self._timeout_s * 1000)))
         self._fade(1.0)
 
     def update_sentence(self, translation: str, source: str = ""):
@@ -479,7 +484,7 @@ class Bubble(QWidget):
         if self._expanded:
             self._timer.stop()
         elif self.isVisible():
-            self._timer.start(int(settings_timeout() * 1000))
+            self._timer.start(int(self._timeout_s * 1000))
 
     def _clamp_to_screen(self):
         screen = QGuiApplication.screenAt(self.pos()) or QGuiApplication.primaryScreen()

@@ -389,12 +389,14 @@ def translate(text: str, settings: dict):
     if has_cjk(text) and not re.search(r"[\u4e00-\u9fff]", text):
         src = "en"
     tgt = "en" if src == "zh" else "zh"
-    cache_key = "%s|%s|%s" % (src, tgt, text)
+    provider = settings.get("translate_provider", "mymemory")
+    offline_model = settings.get("offline_model", "standard")
+    scope = f"local:{offline_model}" if provider == "local" else provider
+    cache_key = "%s|%s|%s|%s" % (scope, src, tgt, text)
     cached = _translate_cache_get(cache_key)
     if cached:
         cached["cached"] = True
         return cached
-    provider = settings.get("translate_provider", "mymemory")
     key = (settings.get("translate_key") or "").strip()
     result = {"source": text, "text": "", "src": src, "tgt": tgt, "provider": provider, "error": ""}
     if provider == "local":
@@ -444,6 +446,11 @@ def translate(text: str, settings: dict):
         except Exception as exc:
             errors.append("%s: %s" % (p, str(exc) or "网络不可用"))
     # Offline fallback: only after the online providers failed.
+    local_cache_key = "local:%s|%s|%s|%s" % (offline_model, src, tgt, text)
+    local_cached = _translate_cache_get(local_cache_key)
+    if local_cached:
+        local_cached["cached"] = True
+        return local_cached
     try:
         from . import local_translate
         local = local_translate.translate(text, settings)
@@ -452,7 +459,7 @@ def translate(text: str, settings: dict):
         errors.append("本地翻译: %s" % exc)
     if local:
         local["cached"] = False
-        _translate_cache_put(cache_key, local)
+        _translate_cache_put(local_cache_key, local)
         return local
     result["error"] = "；".join(errors) or "翻译服务不可用"
     return result
@@ -464,7 +471,7 @@ def provider_name(code: str) -> str:
         "google": "Google 免费",
         "deepl": "DeepL",
         "local": "本地离线模型",
-        "local-high": "本地 Haidass 增强",
+        "local-high": "本地 Hy-MT2 高质量",
     }.get(code, code)
 
 
