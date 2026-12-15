@@ -254,5 +254,40 @@ class PagesSplitSmokeTests(unittest.TestCase):
                 st.con.close()
 
 
+class SelectionClipboardTests(unittest.TestCase):
+    def test_unrestorable_clipboard_rules_and_ignore_exes(self):
+        from app import selection
+
+        self.assertIn("explorer.exe", selection.IGNORE_EXES)
+
+        # Office rich text (text + metafile) -> restorable (False)
+        with mock.patch.object(
+            selection, "clipboard_formats",
+            return_value=[selection.CF_UNICODETEXT, selection.CF_METAFILEPICT, selection.CF_ENHMETAFILE],
+        ):
+            self.assertFalse(selection.has_unrestorable_clipboard())
+
+        # Screenshot / WeChat image with CF_HDROP + CF_BITMAP + CF_DIB -> restorable (False)
+        with mock.patch.object(
+            selection, "clipboard_formats",
+            return_value=[selection.CF_BITMAP, selection.CF_HDROP, selection.CF_DIB, selection.CF_DIBV5],
+        ):
+            self.assertFalse(selection.has_unrestorable_clipboard())
+
+        # File copy (CF_HDROP) -> restorable (False)
+        with mock.patch.object(selection, "clipboard_formats", return_value=[selection.CF_HDROP]):
+            self.assertFalse(selection.has_unrestorable_clipboard())
+
+        # Pure metafile (no text, no image, no HDROP) -> unrestorable (True)
+        with mock.patch.object(selection, "clipboard_formats", return_value=[selection.CF_METAFILEPICT]):
+            self.assertTrue(selection.has_unrestorable_clipboard())
+        with mock.patch.object(selection, "clipboard_formats", return_value=[selection.CF_ENHMETAFILE]):
+            self.assertTrue(selection.has_unrestorable_clipboard())
+
+        # Busy clipboard (None) -> True
+        with mock.patch.object(selection, "clipboard_formats", return_value=None):
+            self.assertTrue(selection.has_unrestorable_clipboard())
+
+
 if __name__ == "__main__":
     unittest.main()

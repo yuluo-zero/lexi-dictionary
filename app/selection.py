@@ -102,6 +102,11 @@ SCREENSHOT_EXES = {
     "sharex.exe", "pixpin.exe", "greenshot.exe", "lightshot.exe",
 }
 
+IGNORE_EXES = {
+    "explorer.exe", "shellexperiencehost.exe", "searchhost.exe",
+    "startmenuexperiencehost.exe", "lockapp.exe",
+}
+
 user32.SetWindowsHookExW.restype = ctypes.c_void_p
 user32.CallNextHookEx.restype = LRESULT
 user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
@@ -198,6 +203,7 @@ CF_BITMAP, CF_METAFILEPICT, CF_DIB, CF_DIBV5 = 2, 3, 8, 17
 CF_ENHMETAFILE, CF_HDROP = 14, 15
 GMEM_MOVEABLE = 0x0002
 _image_format_ids: list[int] = []
+_extra_format_ids: list[int] = []
 
 
 def _image_formats() -> list[int]:
@@ -207,6 +213,16 @@ def _image_formats() -> list[int]:
             if fid:
                 _image_format_ids.append(fid)
     return [CF_DIBV5, CF_DIB, *_image_format_ids]
+
+
+def _extra_hglobal_formats() -> list[int]:
+    """Non-image flat HGLOBAL clipboard formats that can be safely copied/restored."""
+    if not _extra_format_ids:
+        for name in ("Preferred DropEffect", "Shell IDList Array"):
+            fid = user32.RegisterClipboardFormatW(name)
+            if fid:
+                _extra_format_ids.append(fid)
+    return [CF_HDROP, *_extra_format_ids]
 
 
 def _global_bytes(handle) -> bytes:
@@ -237,23 +253,25 @@ def _alloc_global(data: bytes):
 
 def clipboard_formats():
     """List clipboard format ids, or None when the clipboard is busy."""
-    formats = []
-    if not user32.OpenClipboard(None):
-        return None
-    try:
-        fmt = user32.EnumClipboardFormats(0)
-        while fmt:
-            formats.append(fmt)
-            fmt = user32.EnumClipboardFormats(fmt)
-    finally:
-        user32.CloseClipboard()
-    return formats
+    for _ in range(6):
+        if user32.OpenClipboard(None):
+            formats = []
+            try:
+                fmt = user32.EnumClipboardFormats(0)
+                while fmt:
+                    formats.append(fmt)
+                    fmt = user32.EnumClipboardFormats(fmt)
+            finally:
+                user32.CloseClipboard()
+            return formats
+        time.sleep(0.012)
+    return None
 
 
 def _read_image_items() -> list[tuple[int, bytes]]:
-    """Read image formats that can be handed back to the clipboard later."""
+    """Read image and flat HGLOBAL formats that can be handed back to the clipboard later."""
     items = []
-    for fmt in _image_formats():
+    for fmt in [*_image_formats(), *_extra_hglobal_formats()]:
         handle = user32.GetClipboardData(fmt)
         if handle:
             data = _global_bytes(handle)
@@ -263,11 +281,15 @@ def _read_image_items() -> list[tuple[int, bytes]]:
 
 
 def has_unrestorable_clipboard() -> bool:
-    """True for content we cannot put back (files, metafiles, GDI-only bitmap)."""
+    """True only for pure metafile/GDI-only clipboards we cannot safely snapshot."""
     formats = clipboard_formats()
     if formats is None:
         return True
-    if CF_HDROP in formats or CF_METAFILEPICT in formats or CF_ENHMETAFILE in formats:
+    if CF_UNICODETEXT in formats or CF_HDROP in formats:
+        return False
+    if CF_DIB in formats or CF_DIBV5 in formats or CF_BITMAP in formats:
+        return False
+    if CF_METAFILEPICT in formats or CF_ENHMETAFILE in formats:
         return True
     return False
 
@@ -340,7 +362,13 @@ class ClipboardSnapshot:
         self.items = []
         self.bitmap = None
         self.incomplete = False
-        if not user32.OpenClipboard(None):
+        opened = False
+        for _ in range(6):
+            if user32.OpenClipboard(None):
+                opened = True
+                break
+            time.sleep(0.012)
+        if not opened:
             self.incomplete = True
             return
         try:
@@ -349,7 +377,14 @@ class ClipboardSnapshot:
             while fmt:
                 formats.append(fmt)
                 fmt = user32.EnumClipboardFormats(fmt)
-            if CF_HDROP in formats or CF_METAFILEPICT in formats or CF_ENHMETAFILE in formats:
+            has_restorable = (
+                CF_UNICODETEXT in formats
+                or CF_HDROP in formats
+                or CF_DIB in formats
+                or CF_DIBV5 in formats
+                or CF_BITMAP in formats
+            )
+            if (CF_METAFILEPICT in formats or CF_ENHMETAFILE in formats) and not has_restorable:
                 self.incomplete = True
                 return
             handle = user32.GetClipboardData(CF_UNICODETEXT)
@@ -366,7 +401,7 @@ class ClipboardSnapshot:
                 copy = user32.CopyImage(hbmp, 0, 0, 0, 0)
                 if copy:
                     self.bitmap = copy
-                else:
+                elif not self.items and not self.text:
                     self.incomplete = True
         finally:
             user32.CloseClipboard()
@@ -414,6 +449,7 @@ class SelectionWatcher(QObject):
         self._down_name = ""
         self._enabled = True
         self._watch_keys = False
+        self._last_blocked_seq = -1
         self.allow_hwnd = 0
         self.titlebar_h = 46
         self.sidebar_w = 214
@@ -623,11 +659,18 @@ class SelectionWatcher(QObject):
         if name in SCREENSHOT_EXES:
             log.info("selection skipped: screenshot tool %s", name)
             return
+        if name in IGNORE_EXES:
+            log.info("selection skipped: system shell %s", name)
+            return
+        restore = bool(self.settings().get("restore_clipboard", True))
         # Never overwrite an image / file clipboard: losing it would be worse
         # than skipping one lookup.
-        if has_unrestorable_clipboard():
-            self.selection_blocked.emit("剪贴板里有文件或对象，已暂停划词；复制一段文字后自动恢复")
-            log.info("selection skipped: clipboard holds files/metafile, foreground=%s", name)
+        if restore and has_unrestorable_clipboard():
+            seq_blk = int(user32.GetClipboardSequenceNumber())
+            if seq_blk != self._last_blocked_seq:
+                self._last_blocked_seq = seq_blk
+                self.selection_blocked.emit("剪贴板里有受保护对象，已暂停划词；复制一段文字后自动恢复")
+            log.info("selection skipped: clipboard holds unrestorable object, foreground=%s", name)
             return
         delay = int(self.settings().get("selection_delay_ms", 90) or 90)
         if name.lower() in wps_suite and delay < 220:
@@ -635,16 +678,19 @@ class SelectionWatcher(QObject):
         time.sleep(delay / 1000.0)
         # Screenshot tools copy the bitmap right after the drag ends; re-check
         # so we never steal a freshly taken screenshot.
-        if has_unrestorable_clipboard():
-            self.selection_blocked.emit("剪贴板里有文件或对象，已暂停划词；复制一段文字后自动恢复")
-            log.info("selection skipped after delay: clipboard holds files/metafile")
+        if restore and has_unrestorable_clipboard():
+            seq_blk = int(user32.GetClipboardSequenceNumber())
+            if seq_blk != self._last_blocked_seq:
+                self._last_blocked_seq = seq_blk
+                self.selection_blocked.emit("剪贴板里有受保护对象，已暂停划词；复制一段文字后自动恢复")
+            log.info("selection skipped after delay: clipboard holds unrestorable object")
             return
         seq0 = user32.GetClipboardSequenceNumber()
         snap = ClipboardSnapshot()
-        restore = bool(self.settings().get("restore_clipboard", True))
-        snap.save()
+        if restore:
+            snap.save()
         try:
-            if snap.incomplete:
+            if restore and snap.incomplete:
                 log.info("selection skipped: cannot snapshot clipboard safely")
                 return
             def read_copy(seq):
@@ -664,8 +710,6 @@ class SelectionWatcher(QObject):
                                 stable_count = 0
                                 value = current
                     time.sleep(0.015)
-                if not value:
-                    value = clipboard_text()
                 return value
 
             text = read_copy(seq0)
@@ -674,9 +718,9 @@ class SelectionWatcher(QObject):
                 time.sleep(0.12)
                 text = read_copy(user32.GetClipboardSequenceNumber())
             seq_after = user32.GetClipboardSequenceNumber()
-            if restore and text:
+            if restore and text and seq_after != seq0:
                 time.sleep(0.04)
-                # Only put the old text back if our Ctrl+C really produced this text
+                # Only put the old content back if our Ctrl+C really produced this text
                 # and the user has not copied anything newer in the meantime.
                 if seq_after == user32.GetClipboardSequenceNumber() and clipboard_text() == text:
                     snap.restore()

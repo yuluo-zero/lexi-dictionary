@@ -303,7 +303,7 @@ class Application(QObject):
     # ------------------------------------------------------------------ selection
     def _on_selection_blocked(self, reason: str):
         now = time.time()
-        if now - self._blocked_notice_at < 30:
+        if now - self._blocked_notice_at < 120:
             return
         self._blocked_notice_at = now
         if self._tray.isVisible():
