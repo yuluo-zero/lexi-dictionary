@@ -19,7 +19,7 @@ class ConfigTests(unittest.TestCase):
     def test_defaults_and_roundtrip(self):
         from app import config
 
-        self.assertEqual(config.VERSION, "1.7.1")
+        self.assertEqual(config.VERSION, "1.7.2")
         for key in ("offline_model", "offline_enabled_en_zh", "offline_enabled_zh_en"):
             self.assertIn(key, config.DEFAULTS)
 

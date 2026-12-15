@@ -13,7 +13,7 @@ import threading
 
 APP_NAME = "划词词典"
 APP_EN = "Lexi"
-VERSION = "1.7.1"
+VERSION = "1.7.2"
 
 _log = logging.getLogger(__name__)
 _SECRET_KEYS = ("translate_key", "mw_collegiate_key", "mw_learners_key")

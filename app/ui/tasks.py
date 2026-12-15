@@ -99,7 +99,7 @@ class _ModelTask(QRunnable):
             if self._cancel:
                 raise _DownloadCancelled()
             existing = os.path.getsize(part_path) if os.path.isfile(part_path) else 0
-            headers = {"User-Agent": "LexiDictionary/1.7.1"}
+            headers = {"User-Agent": "LexiDictionary/1.7.2"}
             if existing > 0:
                 headers["Range"] = f"bytes={existing}-"
             req = urllib.request.Request(url, headers=headers)
@@ -109,7 +109,7 @@ class _ModelTask(QRunnable):
                 if exc.code == 416:
                     # Stale or oversized .part file: discard and retry from byte 0.
                     self._unlink_quiet(part_path)
-                    req = urllib.request.Request(url, headers={"User-Agent": "LexiDictionary/1.7.1"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "LexiDictionary/1.7.2"})
                     try:
                         resp = urllib.request.urlopen(req, timeout=90)
                         existing = 0
@@ -334,7 +334,7 @@ class _UpdateJob(QRunnable):
             path = os.path.join(downloads, self.filename or "LexiDictionary-Setup.exe")
             part = path + ".part"
 
-            req = urllib.request.Request(self.url, headers={"User-Agent": "LexiDictionary/1.7.1"})
+            req = urllib.request.Request(self.url, headers={"User-Agent": "LexiDictionary/1.7.2"})
             with urllib.request.urlopen(req, timeout=30) as resp:
                 total = int(resp.headers.get("Content-Length") or 0)
                 got = 0
