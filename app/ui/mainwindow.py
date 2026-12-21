@@ -84,7 +84,7 @@ class TitleBar(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(20, 0, 10, 0)
         lay.setSpacing(4)
-        self.page_lb = label("查词", "faint")
+        self.page_lb = label("", "faint")
         lay.addWidget(self.page_lb)
         lay.addStretch(1)
 
@@ -189,11 +189,17 @@ class Sidebar(QWidget):
         lay.addSpacing(8)
 
         status = QHBoxLayout()
-        dot = QLabel(self)
-        dot.setFixedSize(6, 6)
-        dot.setStyleSheet("background:%s;border-radius:3px;" % theme["green"])
-        status.addWidget(dot)
-        status.addWidget(label("离线词典已就绪", "faint"))
+        self._status_dot = QLabel(self)
+        self._status_dot.setFixedSize(6, 6)
+        try:
+            self._lex_ready = bool(app.lexicon.stats().get("ready"))
+        except Exception:
+            self._lex_ready = False
+        dot_color = theme["green"] if self._lex_ready else theme["amber"]
+        self._status_dot.setStyleSheet("background:%s;border-radius:3px;" % dot_color)
+        status.addWidget(self._status_dot)
+        self._status_lb = label("离线词典已就绪" if self._lex_ready else "离线词典未就绪", "faint")
+        status.addWidget(self._status_lb)
         status.addStretch(1)
         lay.addLayout(status)
         lay.addWidget(label("v" + app.version, "faint"))
@@ -204,6 +210,9 @@ class Sidebar(QWidget):
         self.logo.update()
         self.sel_switch.update()
         self.ball_switch.update()
+        if hasattr(self, "_status_dot"):
+            dot_color = theme["green"] if getattr(self, "_lex_ready", False) else theme["amber"]
+            self._status_dot.setStyleSheet("background:%s;border-radius:3px;" % dot_color)
 
     def set_current(self, index: int):
         for i, b in enumerate(self.nav):
@@ -257,6 +266,7 @@ class MainWindow(QWidget):
         self._build_grips()
 
         self._page = 0
+        self._settings_tab = "all"
         app.wordbook_changed.connect(self.update_badges)
         self.show_page(0)
         self.update_badges()
@@ -328,8 +338,6 @@ class MainWindow(QWidget):
     def show_page(self, index: int):
         self.pages.setCurrentIndex(index)
         self.sidebar.set_current(index)
-        titles = ["查词", "生词本", "历史", "设置"]
-        self.titlebar.page_lb.setText(titles[index])
         self._page = index
         if index == 1:
             self.wordbook_page.refresh()
@@ -373,6 +381,7 @@ class MainWindow(QWidget):
         self.sidebar.refresh()
         self.search_page.search_box.refresh_icons()
         self.search_page.rerender()
+        self.wordbook_page.refresh()
         if hasattr(self.settings_page, "on_theme_changed"):
             self.settings_page.on_theme_changed()
         self.update()

@@ -130,6 +130,7 @@ class SearchEngine(QObject):
             "wordnet": [],
             "cedict": [],
             "reverse": [],
+            "family": None,
             "suggestions": [],
             "translation": None,
             "online": None,
@@ -146,6 +147,9 @@ class SearchEngine(QObject):
                 res["meta"] = meta
             if settings.get("source_wordnet", True):
                 res["wordnet"] = self.lex.lookup_wordnet(text, limit=100 if full else 10)
+            if settings.get("source_ecdict", True):
+                base_word = (res["meta"].get("base") or (res["entry"] or {}).get("word") or text)
+                res["family"] = self.lex.lookup_word_family(base_word, limit=36 if full else 18)
             if not res["entry"] and not res["wordnet"]:
                 base = re.sub(r"['’’]s$", "", text).strip()
                 candidates = []

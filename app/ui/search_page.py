@@ -156,7 +156,8 @@ class SearchPage(QWidget):
         self.stack_layout.addWidget(self.result_page, 1)
         self._back_shortcut = QShortcut(QKeySequence("Alt+Left"), self)
         self._back_shortcut.activated.connect(self.go_back)
-        QApplication.instance().installEventFilter(self)
+        self.result_scroll.viewport().installEventFilter(self)
+        self.right_scroll.viewport().installEventFilter(self)
 
         self.status = label("", "faint")
         outer.addWidget(self.status)
@@ -211,25 +212,28 @@ class SearchPage(QWidget):
             self._completer.complete()
 
     def eventFilter(self, obj, event):
-        if (
-            event.type() == QEvent.Wheel
-            and self.settings.get("linked_scroll", False)
-            and self.result_page.isVisible()
-            and self.right_scroll.isVisible()
-        ):
-            pos = QCursor.pos()
-            over_left = self.result_scroll.rect().contains(
-                self.result_scroll.mapFromGlobal(pos)
-            )
-            over_right = self.right_scroll.rect().contains(
-                self.right_scroll.mapFromGlobal(pos)
-            )
-            if over_left or over_right:
-                delta = event.angleDelta().y()
-                if delta:
-                    self._linked_wheel(delta)
-                    return True
-        return super().eventFilter(obj, event)
+        try:
+            if (
+                event.type() == QEvent.Wheel
+                and self.settings.get("linked_scroll", False)
+                and self.result_page.isVisible()
+                and self.right_scroll.isVisible()
+            ):
+                pos = QCursor.pos()
+                over_left = self.result_scroll.rect().contains(
+                    self.result_scroll.mapFromGlobal(pos)
+                )
+                over_right = self.right_scroll.rect().contains(
+                    self.right_scroll.mapFromGlobal(pos)
+                )
+                if over_left or over_right:
+                    delta = event.angleDelta().y()
+                    if delta:
+                        self._linked_wheel(delta)
+                        return True
+            return super().eventFilter(obj, event)
+        except RuntimeError:
+            return False
 
     def _on_left_scroll(self, value: int):
         if (
@@ -419,9 +423,11 @@ class SearchPage(QWidget):
         return order
 
     def _ordered_right_keys(self):
-        defaults = ["phrs", "web", "forms", "synonyms", "frequency"]
+        defaults = ["rel_words", "phrs", "web", "forms", "synonyms", "frequency"]
         raw = self.settings.get("right_order")
         order = [k for k in (raw if isinstance(raw, list) else []) if k in defaults]
+        if "rel_words" not in order:
+            order.insert(0, "rel_words")
         for key in defaults:
             if key not in order:
                 order.append(key)
@@ -1102,6 +1108,27 @@ class SearchPage(QWidget):
             card.body().addLayout(grid)
             put_right("forms", card)
 
+        family = self._word_family(res, online_data)
+        if family and family.get("items"):
+            stem = family.get("stem") or ""
+            card = section_card(
+                "同根词 · 词缀延伸",
+                extra=label("词根 " + stem, "faint") if stem else None,
+            )
+            for item in family["items"][:self._cap(12)]:
+                row = QHBoxLayout()
+                row.setSpacing(6)
+                row.addWidget(clickable_chip(item["word"], self.external_search), 0, Qt.AlignTop)
+                info = QVBoxLayout()
+                info.setSpacing(1)
+                if item.get("relation"):
+                    info.addWidget(label(item["relation"], "faint"))
+                if item.get("tran"):
+                    info.addWidget(label(item["tran"], "sub", wrap=True))
+                row.addLayout(info, 1)
+                card.body().addLayout(row)
+            put_right("rel_words", card)
+
         syns = self._synonyms(entry, res, online_data)
         if syns:
             card = section_card("同义词")
@@ -1375,6 +1402,57 @@ class SearchPage(QWidget):
             if ph.get("text"):
                 return ph["text"]
         return ""
+
+    @staticmethod
+    def _word_family(res, online_data):
+        yd = (online_data or {}).get("youdao") or {}
+        off = res.get("family") or {}
+        stem = yd.get("rel_stem") or off.get("stem") or ""
+        merged = {}
+        order = []
+        yd_keys = set()
+        for item in off.get("items") or []:
+            key = item["word"].lower()
+            merged[key] = dict(item)
+            order.append(key)
+        for item in yd.get("rel_words") or []:
+            key = item["word"].lower()
+            yd_keys.add(key)
+            if key in merged:
+                if item.get("tran") and len(item["tran"]) > len(merged[key].get("tran", "")):
+                    merged[key]["tran"] = item["tran"]
+                if not merged[key].get("relation") and item.get("pos"):
+                    merged[key]["relation"] = item["pos"]
+            else:
+                merged[key] = {
+                    "word": item["word"],
+                    "relation": item.get("pos", ""),
+                    "kind": "youdao",
+                    "tran": item.get("tran", ""),
+                }
+                order.append(key)
+        if not order:
+            return None
+
+        def _rank(idx_key):
+            idx, key = idx_key
+            item = merged[key]
+            kind = item.get("kind", "")
+            in_yd = key in yd_keys
+            if kind == "root":
+                tier = 0
+            elif in_yd and kind in ("prefix", "suffix"):
+                tier = 1
+            elif in_yd:
+                tier = 2
+            elif kind == "prefix":
+                tier = 3
+            else:
+                tier = 4
+            return (tier, idx)
+
+        ranked_keys = [k for _i, k in sorted(enumerate(order), key=_rank)]
+        return {"stem": stem, "items": [merged[k] for k in ranked_keys]}
 
     def _synonyms(self, entry, res, online_data):
         out = []

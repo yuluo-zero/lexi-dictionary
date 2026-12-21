@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from . import config, online
 from . import config as config_module
 from . import custom_format as custom_fmt
+from .hotkey import GlobalHotkey
 from .lexicon import Lexicon, has_cjk
 from .search import SearchEngine, classify
 from .selection import SelectionWatcher
@@ -138,6 +139,9 @@ class Application(QObject):
 
         self.ball.clicked.connect(self._toggle_quick)
         self.quick.submitted.connect(self.lookup_word)
+        self.hotkey = GlobalHotkey(self.qapp, self)
+        self.hotkey.triggered.connect(self._toggle_quick_hotkey)
+        self.hotkey.register(self.settings.get("global_hotkey", "Ctrl+Alt+Q"))
         self.ball.context_requested.connect(self._ball_menu)
         self.ball.moved.connect(lambda p: self.set_setting("ball_pos", [p.x(), p.y()], save=True))
         self.ball.dock_changed.connect(self._on_ball_dock)
@@ -260,6 +264,15 @@ class Application(QObject):
             self.quick.hide()
             return
         self.quick.show_near(self.ball.geometry().center(), self.ball.width())
+
+    def _toggle_quick_hotkey(self):
+        if self.quick.isVisible():
+            self.quick.hide()
+            return
+        self.quick.show_centered()
+
+    def hotkey_status(self) -> str:
+        return self.hotkey.status_text if hasattr(self, "hotkey") else ""
 
     def _quick_submit(self, text: str):
         self.lookup_word(text)
@@ -887,6 +900,8 @@ class Application(QObject):
                 self.tray_sel.setChecked(bool(value))
         elif key == "autostart":
             self.set_autostart(bool(value))
+        elif key == "global_hotkey":
+            self.hotkey.register(str(value or ""))
         self._sync_sidebar_switches()
         self.settings_changed.emit(key)
 
@@ -905,6 +920,7 @@ class Application(QObject):
         set_theme(mode)
         self.window.apply_theme(mode)
         self.bubble.apply_theme()
+        self.quick.refresh_theme()
         self.ball.update()
         self._tray.setIcon(_tray_icon())
 
@@ -1030,6 +1046,8 @@ class Application(QObject):
         except Exception:
             pass
         self.watcher.stop()
+        if hasattr(self, "hotkey"):
+            self.hotkey.unregister(remove_filter=True)
         self.bubble.hide()
         self.ball.hide()
         self._tray.hide()

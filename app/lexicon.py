@@ -7,6 +7,8 @@ import re
 import sqlite3
 import threading
 
+from . import morphology
+
 TAG_NAMES = {
     "zk": "中考", "gk": "高考", "cet4": "四级", "cet6": "六级", "ky": "考研",
     "toefl": "托福", "ielts": "雅思", "gre": "GRE",
@@ -120,6 +122,89 @@ class Lexicon:
         with self.lock:
             cur = self.ecdict.execute("SELECT base FROM forms WHERE form=? LIMIT 6", (word.lower(),))
             return [r["base"] for r in cur.fetchall()]
+
+    def _ecdict_is_core(self, word: str) -> bool:
+        if not self.ecdict:
+            return False
+        with self.lock:
+            row = self.ecdict.execute(
+                "SELECT 1 FROM words WHERE lword=? AND (collins>=1 OR oxford=1 OR tag<>'' OR (frq>0 AND frq<=12000)) LIMIT 1",
+                (word.lower(),),
+            ).fetchone()
+            return row is not None
+
+    @staticmethod
+    def _brief_translation(translation: str) -> str:
+        for raw in (translation or "").replace("\\n", "\n").split("\n"):
+            line = raw.strip()
+            if not line or line.startswith("[网络]"):
+                continue
+            return line[:42] + ("…" if len(line) > 42 else "")
+        return ""
+
+    def lookup_word_family(self, word: str, limit: int = 18):
+        """Return offline prefix/suffix word-family derivatives verified in ECDICT."""
+        if not self.ecdict:
+            return None
+        q = (word or "").strip().lower()
+        stems = morphology.extract_stems(q, self._ecdict_is_core)
+        if not stems:
+            return None
+        cands = morphology.generate_candidates(stems, q)
+        if not cands:
+            return None
+        keys = list(cands.keys())
+        rows = []
+        with self.lock:
+            for i in range(0, len(keys), 250):
+                chunk = keys[i : i + 250]
+                marks = ",".join("?" for _ in chunk)
+                cur = self.ecdict.execute(
+                    f"SELECT word, lword, translation, frq, collins, oxford, tag FROM words "
+                    f"WHERE lword IN ({marks}) AND (collins>0 OR oxford=1 OR tag<>'' OR (frq>0 AND frq<=25000))",
+                    chunk,
+                )
+                rows.extend(cur.fetchall())
+        if not rows:
+            return None
+        best_by_lword = {}
+        for r in rows:
+            lw = (r["lword"] or "").lower()
+            prev = best_by_lword.get(lw)
+            score = (
+                int(r["collins"] or 0),
+                int(r["oxford"] or 0),
+                1 if (r["tag"] or "").strip() else 0,
+                -(int(r["frq"] or 0) or 999999),
+            )
+            if prev is None or score > prev[0]:
+                best_by_lword[lw] = (score, r)
+
+        items = []
+        for lw, (_score, r) in best_by_lword.items():
+            rel, kind = cands.get(lw, ("", "suffix"))
+            tran = self._brief_translation(r["translation"] or "")
+            items.append({
+                "word": r["word"],
+                "relation": rel,
+                "kind": kind,
+                "tran": tran,
+                "_sort": (
+                    0 if kind == "root" else 1,
+                    -(int(r["collins"] or 0)),
+                    -(int(r["oxford"] or 0)),
+                    0 if (r["tag"] or "").strip() else 1,
+                    1 if int(r["frq"] or 0) == 0 else 0,
+                    int(r["frq"] or 0),
+                    r["word"].lower(),
+                ),
+            })
+        items.sort(key=lambda x: x["_sort"])
+        for it in items:
+            it.pop("_sort", None)
+        if not items:
+            return None
+        return {"stem": stems[0], "items": items[:limit]}
 
     def lookup_word(self, word: str):
         """Return (entry, meta) for an English word/phrase."""

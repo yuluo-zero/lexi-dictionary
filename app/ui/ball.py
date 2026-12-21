@@ -6,7 +6,7 @@ from PySide6.QtCore import (
     QEasingCurve, QPoint, QPropertyAnimation, QRectF, Qt, QTimer, QVariantAnimation, Signal,
 )
 from PySide6.QtGui import (
-    QColor, QFont, QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient,
+    QColor, QFont, QFontMetrics, QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient,
 )
 from PySide6.QtWidgets import QWidget
 
@@ -124,16 +124,17 @@ class FloatingBall(QWidget):
             p.setBrush(QColor("#E5484D"))
             p.drawEllipse(QRectF(self.width() / 2 - 4, 3, 8, 8))
             return
-        text = "99+" if self._badge > 99 else str(self._badge)
-        w = 20 if len(text) < 2 else 26
-        x = self.width() - w - 3
+        text = "9999+" if self._badge > 9999 else str(self._badge)
+        pt = 8 if len(text) <= 3 else 7
+        f = QFont("Segoe UI", pt)
+        f.setBold(True)
+        w = max(20, min(self.width() - 6, QFontMetrics(f).horizontalAdvance(text) + 10))
+        x = self.width() - w - 2
         y = 3
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#E5484D"))
         p.drawRoundedRect(QRectF(x, y, w, 18), 9, 9)
         p.setPen(QColor("#FFFFFF"))
-        f = QFont("Segoe UI", 8)
-        f.setBold(True)
         p.setFont(f)
         p.drawText(QRectF(x, y, w, 18), Qt.AlignCenter, text)
 
@@ -142,6 +143,10 @@ class FloatingBall(QWidget):
         if count != self._badge:
             self._badge = count
             self.update()
+        if count > 0:
+            self.setToolTip("划词查词 · 待复习 %d 词 · 单击快查 · 拖动移动" % count)
+        else:
+            self.setToolTip("划词查词 · 单击快查 · 拖动移动")
 
     def _paint_tab(self, p: QPainter):
         w, h = self.width(), self.height()

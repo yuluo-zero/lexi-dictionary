@@ -157,7 +157,11 @@ def youdao_lookup(word: str, full: bool = False):
         data = http_json(url, timeout=5.0)
     except Exception:
         return None
-    out = {"phonetic_us": "", "phonetic_uk": "", "cn": [], "en": [], "examples": [], "web": [], "phrs": [], "exam_sents": [], "collins": []}
+    out = {
+        "phonetic_us": "", "phonetic_uk": "", "cn": [], "en": [],
+        "examples": [], "web": [], "phrs": [], "exam_sents": [], "collins": [],
+        "rel_stem": "", "rel_words": [],
+    }
     ec = data.get("ec") or {}
     for w in _as_list(ec.get("word"))[:1]:
         out["phonetic_us"] = w.get("usphone") or ""
@@ -221,7 +225,21 @@ def youdao_lookup(word: str, full: bool = False):
                         out["exam_sents"].append({"en": en, "zh": zh, "pos": pe.get("pos", "")})
     out["exam_sents"] = out["exam_sents"][:20 if full else 6]
     out["collins"] = out["collins"][:20 if full else 6]
-    if not (out["cn"] or out["en"] or out["examples"] or out["phrs"] or out["exam_sents"] or out["collins"]):
+    rel_word = data.get("rel_word") or {}
+    out["rel_stem"] = (rel_word.get("stem") or "").strip()
+    seen_rel = {word.lower()}
+    for item in _as_list(rel_word.get("rels")):
+        rel = item.get("rel") or {}
+        pos = (rel.get("pos") or "").strip()
+        for wobj in _as_list(rel.get("words")):
+            rw = (wobj.get("word") or "").strip()
+            tran = (wobj.get("tran") or "").strip()
+            if rw and rw.lower() not in seen_rel:
+                seen_rel.add(rw.lower())
+                out["rel_words"].append({"word": rw, "pos": pos, "tran": tran})
+    if not full:
+        out["rel_words"] = out["rel_words"][:18]
+    if not (out["cn"] or out["en"] or out["examples"] or out["phrs"] or out["exam_sents"] or out["collins"] or out["rel_words"]):
         return None
     _cache_put(key, out)
     return out

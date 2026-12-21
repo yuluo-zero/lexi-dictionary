@@ -343,7 +343,7 @@ namespace LexiSetup
             {
                 if (k == null) return;
                 k.SetValue("DisplayName", "划词词典");
-                k.SetValue("DisplayVersion", "1.7.2");
+                k.SetValue("DisplayVersion", "1.7.3");
                 k.SetValue("Publisher", "雨落降零度");
                 k.SetValue("InstallLocation", dir);
                 k.SetValue("DisplayIcon", Path.Combine(dir, "LexiDictionary.exe"));

@@ -13,7 +13,7 @@ import threading
 
 APP_NAME = "划词词典"
 APP_EN = "Lexi"
-VERSION = "1.7.2"
+VERSION = "1.7.3"
 
 _log = logging.getLogger(__name__)
 _SECRET_KEYS = ("translate_key", "mw_collegiate_key", "mw_learners_key")
@@ -159,8 +159,9 @@ DEFAULTS = {
     "right_fixed": False,           # 右侧辅助栏固定，不跟随左侧滚动
     "linked_scroll": False,         # 左右联动；一方到底后另一方继续
     "right_transparent": True,      # 右侧栏透明画风
-    "right_order": ["phrs", "web", "forms", "synonyms", "frequency"],
+    "right_order": ["rel_words", "phrs", "web", "forms", "synonyms", "frequency"],
     "fulltext_enabled": False,      # 全文搜索（默认关闭）
+    "global_hotkey": "Ctrl+Alt+Q",  # 全局呼出快捷搜索
     "mw_collegiate_key": "",
     "mw_learners_key": "",
     "mw_variant": "collegiate",     # collegiate / learners

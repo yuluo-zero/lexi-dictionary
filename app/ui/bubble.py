@@ -107,10 +107,10 @@ class Bubble(QWidget):
         self.detail_scroll.hide()
         lay.addWidget(self.detail_scroll)
 
-        divider = QFrame(self.card)
-        divider.setFixedHeight(1)
-        divider.setStyleSheet(f"background:{theme['border']};")
-        lay.addWidget(divider)
+        self._divider = QFrame(self.card)
+        self._divider.setFixedHeight(1)
+        self._divider.setStyleSheet(f"background:{theme['border']};")
+        lay.addWidget(self._divider)
 
         bottom = QHBoxLayout()
         bottom.setSpacing(6)
@@ -187,6 +187,14 @@ class Bubble(QWidget):
         )
         self.word_lb.setStyleSheet(f"color:{theme['text']};")
         self.brief_lb.setStyleSheet(f"color:{theme['sub']}; font-size:13px;")
+        self.detail_lb.setStyleSheet(f"color:{theme['sub']}; font-size:12px;")
+        self.detail_scroll.setStyleSheet(
+            f"QScrollArea{{background:transparent;border:none;}}"
+            f"QScrollBar:vertical{{width:6px;background:transparent;}}"
+            f"QScrollBar::handle:vertical{{background:{theme['border']};border-radius:3px;}}"
+        )
+        if hasattr(self, "_divider"):
+            self._divider.setStyleSheet(f"background:{theme['border']};")
         self.open_btn.setStyleSheet(f"color:{theme['accent']}; font-size:12px; font-weight:600;")
         self.speak_btn.refresh()
         self._apply_book_style()

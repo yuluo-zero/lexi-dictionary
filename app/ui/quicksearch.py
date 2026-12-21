@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPainterPath
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from . import icons
@@ -28,9 +28,9 @@ class QuickSearch(QWidget):
         lay.setContentsMargins(12, 4, 10, 4)
         lay.setSpacing(7)
 
-        icon = QLabel(shell)
-        icon.setPixmap(icons.svg_icon("search", theme["sub"], 15).pixmap(15, 15))
-        lay.addWidget(icon)
+        self._icon_lb = QLabel(shell)
+        self._icon_lb.setPixmap(icons.svg_icon("search", theme["sub"], 15).pixmap(15, 15))
+        lay.addWidget(self._icon_lb)
 
         self.edit = QLineEdit(shell)
         self.edit.setPlaceholderText("便捷搜索：单词 / 中文 / 句子")
@@ -44,6 +44,8 @@ class QuickSearch(QWidget):
         self.refresh_theme()
 
     def refresh_theme(self):
+        if hasattr(self, "_icon_lb"):
+            self._icon_lb.setPixmap(icons.svg_icon("search", theme["sub"], 15).pixmap(15, 15))
         self.setStyleSheet(
             f"QFrame#quickShell{{background:{theme['surface']};border:1px solid {theme['border']};"
             f"border-radius:12px;}}"
@@ -51,6 +53,24 @@ class QuickSearch(QWidget):
             f"QLabel#quickHint{{color:{theme['faint']};font-size:10px;"
             f"border:1px solid {theme['border']};border-radius:5px;padding:1px 4px;}}"
         )
+
+    def show_centered(self):
+        pos = QCursor.pos()
+        screen = QGuiApplication.screenAt(pos) or QGuiApplication.primaryScreen()
+        area = screen.availableGeometry()
+        x = area.x() + (area.width() - self.width()) // 2
+        y = area.y() + max(40, int(area.height() * 0.24))
+        self.move(x, y)
+        self.edit.clear()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        try:
+            import ctypes
+            ctypes.windll.user32.SetForegroundWindow(int(self.winId()))
+        except Exception:
+            pass
+        self.edit.setFocus()
 
     def show_near(self, anchor: QPoint, ball_width: int = 0):
         screen = QGuiApplication.screenAt(anchor) or QGuiApplication.primaryScreen()

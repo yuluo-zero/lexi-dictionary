@@ -19,7 +19,7 @@ class ConfigTests(unittest.TestCase):
     def test_defaults_and_roundtrip(self):
         from app import config
 
-        self.assertEqual(config.VERSION, "1.7.2")
+        self.assertEqual(config.VERSION, "1.7.3")
         for key in ("offline_model", "offline_enabled_en_zh", "offline_enabled_zh_en"):
             self.assertIn(key, config.DEFAULTS)
 
@@ -287,6 +287,183 @@ class SelectionClipboardTests(unittest.TestCase):
         # Busy clipboard (None) -> True
         with mock.patch.object(selection, "clipboard_formats", return_value=None):
             self.assertTrue(selection.has_unrestorable_clipboard())
+
+
+class WordFamilyTests(unittest.TestCase):
+    def test_morphology_and_lexicon_word_family(self):
+        import sqlite3
+        from app.lexicon import Lexicon
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "ecdict.db")
+            con = sqlite3.connect(db_path)
+            con.execute(
+                "CREATE TABLE words (word TEXT, lword TEXT, phonetic TEXT, definition TEXT, "
+                "translation TEXT, tag TEXT, collins INTEGER, oxford INTEGER, bnc INTEGER, "
+                "frq INTEGER, exchange TEXT, audio TEXT)"
+            )
+            con.execute("CREATE TABLE forms (form TEXT, base TEXT)")
+            rows = [
+                ("create", "create", "", "", "v. 创造", "zk gk", 4, 1, 500, 400, "", ""),
+                ("creative", "creative", "", "", "adj. 创造性的", "gk cet4", 3, 1, 1200, 1000, "", ""),
+                ("creatively", "creatively", "", "", "adv. 创造性地", "", 1, 0, 5000, 4500, "", ""),
+                ("creation", "creation", "", "", "n. 创造；作品", "cet4", 3, 1, 900, 850, "", ""),
+                ("uncreative", "uncreative", "", "", "adj. 缺乏创造力的", "", 1, 0, 9000, 8000, "", ""),
+                ("recreate", "recreate", "", "", "v. 再创造", "", 2, 0, 6000, 5500, "", ""),
+                ("creatixyz", "creatixyz", "", "", "n. 垃圾词", "", 0, 0, 0, 0, "", ""),
+                ("predict", "predict", "", "", "v. 预测", "gk cet4", 3, 1, 1500, 1400, "", ""),
+                ("prediction", "prediction", "", "", "n. 预测", "cet4", 3, 1, 1800, 1700, "", ""),
+                ("act", "act", "", "", "v. 行动", "zk gk", 5, 1, 300, 250, "", ""),
+                ("action", "action", "", "", "n. 行动", "zk gk", 5, 1, 200, 180, "", ""),
+                ("comfort", "comfort", "", "", "n. 舒适", "gk cet4", 4, 1, 1100, 1050, "", ""),
+                ("comfortable", "comfortable", "", "", "adj. 舒适的", "zk gk", 4, 1, 1300, 1200, "", ""),
+                ("comfortably", "comfortably", "", "", "adv. 舒适地", "", 2, 0, 6000, 5500, "", ""),
+                ("possible", "possible", "", "", "adj. 可能的", "zk gk", 5, 1, 350, 320, "", ""),
+                ("posse", "posse", "", "", "n. 民团", "", 0, 0, 22000, 21000, "", ""),
+                ("repair", "repair", "", "", "v. 修理", "zk gk", 3, 1, 2000, 1900, "", ""),
+                ("pair", "pair", "", "", "n. 一对", "zk gk", 4, 1, 900, 850, "", ""),
+            ]
+            con.executemany("INSERT INTO words VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            con.commit()
+            con.close()
+
+            lex = Lexicon(tmp)
+            try:
+                fam = lex.lookup_word_family("creative", limit=20)
+                self.assertIsNotNone(fam)
+                self.assertEqual(fam["stem"], "create")
+                words = {item["word"].lower(): item for item in fam["items"]}
+                self.assertIn("create", words)
+                self.assertEqual(words["create"]["kind"], "root")
+                self.assertIn("creation", words)
+                self.assertIn("creatively", words)
+                self.assertIn("uncreative", words)
+                self.assertIn("recreate", words)
+                self.assertNotIn("creatixyz", words)
+
+                pred = {item["word"].lower(): item for item in lex.lookup_word_family("predict", 20)["items"]}
+                self.assertIn("prediction", pred)
+                act = {item["word"].lower(): item for item in lex.lookup_word_family("act", 20)["items"]}
+                self.assertIn("action", act)
+
+                comf = {item["word"].lower(): item for item in lex.lookup_word_family("comfortable", 20)["items"]}
+                self.assertIn("comfortably", comf)
+                self.assertIn("-ly", comf["comfortably"]["relation"])
+                self.assertNotIn("-y", comf["comfortably"]["relation"])
+
+                poss_fam = lex.lookup_word_family("possible", 20)
+                poss_words = {item["word"].lower() for item in poss_fam["items"]} if poss_fam else set()
+                self.assertNotIn("posse", poss_words)
+
+                rep_fam = lex.lookup_word_family("repair", 20)
+                rep_words = {item["word"].lower() for item in rep_fam["items"]} if rep_fam else set()
+                self.assertNotIn("pair", rep_words)
+            finally:
+                if lex.ecdict:
+                    lex.ecdict.close()
+
+    def test_youdao_rel_word_parsing(self):
+        from app import online
+
+        fake_json = {
+            "ec": {"word": [{"usphone": "kriˈeɪt", "trs": [{"tr": [{"l": {"i": ["vt. 创造"]}}]}]}]},
+            "rel_word": {
+                "word": "create",
+                "stem": "create",
+                "rels": [
+                    {"rel": {"pos": "adj.", "words": [{"word": "creative", "tran": " 创造性的"}]}},
+                    {"rel": {"pos": "n.", "words": [{"word": "creation", "tran": " 创造"}]}},
+                ],
+            },
+        }
+        with mock.patch.object(online, "http_json", return_value=fake_json):
+            res = online.youdao_lookup("create_rel_test_word")
+        self.assertIsNotNone(res)
+        self.assertEqual(res["rel_stem"], "create")
+        self.assertEqual(len(res["rel_words"]), 2)
+        self.assertEqual(res["rel_words"][0]["word"], "creative")
+
+
+class BallWordbookHotkeyTests(unittest.TestCase):
+    def test_ball_exact_badge_and_paint(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QApplication
+        from app.ui.ball import FloatingBall
+
+        _ = QApplication.instance() or QApplication([])
+        ball = FloatingBall()
+        try:
+            for count, expected in ((128, "128"), (1024, "1024")):
+                ball.set_badge(count)
+                self.assertIn(expected, ball.toolTip())
+                img = QImage(ball.size(), QImage.Format_ARGB32)
+                ball.render(img)
+        finally:
+            ball.close()
+
+    def test_store_notes_status_and_wordbook_ui(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import time as _time
+        from PySide6.QtWidgets import QApplication
+        from app import config
+        from app.store import Store
+        from app.ui.wordbook_page import WordbookPage
+
+        _ = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            st = Store(os.path.join(tmp, "user.db"))
+            try:
+                st.add_word("serendipity", "ˌserənˈdɪpəti", "意外发现珍奇事物的本领")
+                st.update_word_note("serendipity", "记住词根 seren-")
+                rows = st.words()
+                self.assertEqual(rows[0]["note"], "记住词根 seren-")
+                self.assertEqual(Store.word_status(rows[0], now=_time.time() + 10), "due")
+                self.assertEqual(Store.word_status({"fsrs_state": 2, "stability": 30, "due": 9999999999}), "mastered")
+                self.assertEqual(Store.word_status({"fsrs_state": 2, "stability": 30, "due": 1}, now=100), "due")
+
+                class MiniApp:
+                    store = st
+                    settings = dict(config.DEFAULTS)
+                    wordbook_changed = mock.MagicMock()
+
+                    def update_ball_badge(self):
+                        pass
+
+                    def lookup_word(self, _w):
+                        pass
+
+                wp = WordbookPage(MiniApp())
+                try:
+                    wp.show()
+                    self.assertTrue(all(not sc.isEnabled() for sc in wp._review_shortcuts))
+                    wp._set_filter("due")
+                    self.assertIn("待复习 (1)", wp._filter_btns["due"].text())
+                    wp.start_review()
+                    self.assertTrue(wp.review_mode)
+                    self.assertTrue(all(sc.isEnabled() for sc in wp._review_shortcuts))
+                    wp._reveal_review()
+                    self.assertTrue(wp.review_revealed)
+                    wp.refresh()
+                    self.assertTrue(wp.review_mode)
+                    self.assertTrue(wp.filter_bar.isHidden())
+                    wp.end_review()
+                    self.assertTrue(all(not sc.isEnabled() for sc in wp._review_shortcuts))
+                finally:
+                    wp.close()
+            finally:
+                st.con.close()
+
+    def test_parse_hotkey(self):
+        from app import hotkey
+
+        self.assertIsNone(hotkey.parse_hotkey(""))
+        self.assertIsNone(hotkey.parse_hotkey("关闭"))
+        self.assertIsNone(hotkey.parse_hotkey("Q"))
+        mods_vk = hotkey.parse_hotkey("Ctrl+Alt+Q")
+        self.assertIsNotNone(mods_vk)
+        self.assertEqual(mods_vk[1], ord("Q"))
+        self.assertEqual(hotkey.parse_hotkey("Ctrl+Alt+Space")[1], 0x20)
 
 
 if __name__ == "__main__":

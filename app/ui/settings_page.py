@@ -30,6 +30,9 @@ class SettingsPage(QWidget):
         self.app = app
         self.s = app.settings
         self.section_widgets = {}
+        self._cat_widgets: dict[str, list[QWidget]] = {}
+        self._cat_buttons: dict[str, QPushButton] = {}
+        self._active_cat = getattr(getattr(app, "window", None), "_settings_tab", "all") or "all"
         area, inner, lay = scroll_page()
         self.scroll = area
         outer = QVBoxLayout(self)
@@ -39,21 +42,23 @@ class SettingsPage(QWidget):
 
         nav_widget = QWidget()
         nav = FlowLayout(nav_widget, hspacing=6, vspacing=6)
-        for text, target in (
-            ("划词", "划词与悬浮球"),
-            ("小窗", "小窗"),
-            ("词典", "词典与翻译"),
-            ("离线", "离线翻译"),
-            ("来源", "词典来源"),
-            ("本地词典", "本地词典"),
-            ("外观", "外观"),
-            ("启动", "启动与系统"),
-            ("数据", "数据"),
+        self._cat_group = QButtonGroup(self)
+        for cat_key, text in (
+            ("all", "全部"),
+            ("selection", "划词与小窗"),
+            ("dict", "词典与翻译"),
+            ("local", "本地词库"),
+            ("system", "外观与系统"),
         ):
             b = QPushButton(text)
-            b.setObjectName("chip")
-            b.clicked.connect(lambda _=False, t=target: self._jump_to_section(t))
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setChecked(self._active_cat == cat_key)
+            b.clicked.connect(lambda _=False, k=cat_key: self._set_category(k))
+            self._cat_group.addButton(b)
+            self._cat_buttons[cat_key] = b
             nav.addWidget(b)
+        self._style_cat_tabs()
         lay.addWidget(nav_widget)
         search = QLineEdit()
         search.setPlaceholderText("搜索设置，按回车跳到相关区块…")
@@ -61,8 +66,12 @@ class SettingsPage(QWidget):
         search.returnPressed.connect(lambda: self._search_settings(search.text()))
         lay.addWidget(search)
 
+        def add_cat(cat: str, w: QWidget):
+            self._cat_widgets.setdefault(cat, []).append(w)
+            lay.addWidget(w)
+
         # ---- 快速配置（词典分组雏形）
-        lay.addWidget(self._section_label("快速配置"))
+        add_cat("dict", self._section_label("快速配置"))
         preset_card = Card()
         preset_row = QWidget()
         pr = QHBoxLayout(preset_row)
@@ -87,10 +96,10 @@ class SettingsPage(QWidget):
         pr.addStretch(1)
         preset_card.body().addWidget(SettingRow(
             "词典模式", "一键切换常用来源组合；本地词典不受影响", preset_row))
-        lay.addWidget(preset_card)
+        add_cat("dict", preset_card)
 
         # ---- 划词
-        lay.addWidget(self._section_label("划词与悬浮球"))
+        add_cat("selection", self._section_label("划词与悬浮球"))
         card = Card()
         card.body().setSpacing(0)
         card.body().addWidget(SettingRow(
@@ -115,14 +124,40 @@ class SettingsPage(QWidget):
         combo.setCurrentIndex(max(0, combo.findData(self.s.get("bubble_timeout_s", 8))))
         combo.currentIndexChanged.connect(lambda: self._set("bubble_timeout_s", combo.currentData()))
         card.body().addWidget(SettingRow("气泡停留时间", "鼠标移开后气泡自动消失的时间", combo))
+        card.body().addWidget(hline())
+        hk_host = QWidget()
+        hkl = QHBoxLayout(hk_host)
+        hkl.setContentsMargins(0, 0, 0, 0)
+        hkl.setSpacing(8)
+        hk_combo = NoWheelComboBox()
+        for code, title in (
+            ("", "关闭"),
+            ("Ctrl+Alt+Q", "Ctrl + Alt + Q"),
+            ("Ctrl+Alt+D", "Ctrl + Alt + D"),
+            ("Alt+Q", "Alt + Q"),
+            ("Ctrl+Shift+Q", "Ctrl + Shift + Q"),
+            ("Ctrl+Alt+Space", "Ctrl + Alt + Space"),
+        ):
+            hk_combo.addItem(title, code)
+        hk_combo.setCurrentIndex(max(0, hk_combo.findData(self.s.get("global_hotkey", "Ctrl+Alt+Q"))))
+        hk_status_fn = getattr(self.app, "hotkey_status", None)
+        hk_status_lb = label(hk_status_fn() if callable(hk_status_fn) else "", "faint")
+        def _on_hk_changed():
+            self._set("global_hotkey", hk_combo.currentData())
+            if callable(hk_status_fn):
+                hk_status_lb.setText(hk_status_fn())
+        hk_combo.currentIndexChanged.connect(_on_hk_changed)
+        hkl.addWidget(hk_combo)
+        hkl.addWidget(hk_status_lb)
+        card.body().addWidget(SettingRow("全局快捷查词", "随时随地按下快捷键呼出便携搜索框", hk_host))
         reset_sel = QPushButton("恢复默认")
         reset_sel.setObjectName("chip")
         reset_sel.clicked.connect(self._reset_selection_defaults)
         card.body().addWidget(reset_sel, 0, Qt.AlignLeft)
-        lay.addWidget(card)
+        add_cat("selection", card)
 
         # ---- 小窗
-        lay.addWidget(self._section_label("小窗"))
+        add_cat("selection", self._section_label("小窗"))
         card = Card()
         card.body().setSpacing(0)
         bubble_src = NoWheelComboBox()
@@ -235,10 +270,10 @@ class SettingsPage(QWidget):
         reset_bubble.setObjectName("chip")
         reset_bubble.clicked.connect(self._reset_bubble_defaults)
         card.body().addWidget(reset_bubble, 0, Qt.AlignLeft)
-        lay.addWidget(card)
+        add_cat("selection", card)
 
         # ---- 词典
-        lay.addWidget(self._section_label("词典与翻译"))
+        add_cat("dict", self._section_label("词典与翻译"))
         card = Card()
         card.body().setSpacing(0)
         card.body().addWidget(SettingRow(
@@ -290,10 +325,10 @@ class SettingsPage(QWidget):
         key_lay.addWidget(test)
         self.key_row.setVisible(self.s.get("translate_provider") == "deepl")
         card.body().addWidget(self.key_row)
-        lay.addWidget(card)
+        add_cat("dict", card)
 
         # ---- 离线翻译模型
-        lay.addWidget(self._section_label("离线翻译"))
+        add_cat("dict", self._section_label("离线翻译"))
         card = Card()
         card.body().setSpacing(0)
         card.body().addWidget(SettingRow(
@@ -374,10 +409,10 @@ class SettingsPage(QWidget):
         import_btn.clicked.connect(self._import_offline)
         card.body().addWidget(SettingRow(
             "没有网络？", "支持从 U 盘或其他电脑导入 .argosmodel / .zip 模型包", import_btn))
-        lay.addWidget(card)
+        add_cat("dict", card)
 
         # ---- 词典来源
-        lay.addWidget(self._section_label("词典来源"))
+        add_cat("dict", self._section_label("词典来源"))
         card = Card()
         card.body().setSpacing(0)
         sources = [
@@ -413,10 +448,10 @@ class SettingsPage(QWidget):
         mwv.setCurrentIndex(max(0, mwv.findData(self.s.get("mw_variant", "collegiate"))))
         mwv.currentIndexChanged.connect(lambda: self._set("mw_variant", mwv.currentData()))
         card.body().addWidget(SettingRow("韦氏版本", "选择用哪一部在线查询", mwv))
-        lay.addWidget(card)
+        add_cat("dict", card)
 
         # ---- 显示顺序
-        lay.addWidget(self._section_label("显示顺序"))
+        add_cat("dict", self._section_label("显示顺序"))
         order_card = Card()
         labels = {
             "ecdict": "ECDICT · 离线",
@@ -470,14 +505,17 @@ class SettingsPage(QWidget):
         order_card.body().addWidget(hline())
         order_card.body().addWidget(label("右侧栏顺序", "faint"))
         right_labels = {
+            "rel_words": "同根词与词缀",
             "phrs": "有道搭配",
             "web": "网络释义",
             "forms": "词形变化",
             "synonyms": "同义词",
             "frequency": "词频",
         }
-        right_defaults = ["phrs", "web", "forms", "synonyms", "frequency"]
+        right_defaults = ["rel_words", "phrs", "web", "forms", "synonyms", "frequency"]
         right_keys = [k for k in (self.s.get("right_order") or []) if k in right_labels]
+        if "rel_words" not in right_keys:
+            right_keys.insert(0, "rel_words")
         for k in right_defaults:
             if k not in right_keys:
                 right_keys.append(k)
@@ -502,10 +540,10 @@ class SettingsPage(QWidget):
         reset.setObjectName("chip")
         reset.clicked.connect(self._reset_source_order)
         order_card.body().addWidget(reset, 0, Qt.AlignLeft)
-        lay.addWidget(order_card)
+        add_cat("dict", order_card)
 
         # ---- 本地词典
-        lay.addWidget(self._section_label("本地词典"))
+        add_cat("local", self._section_label("本地词典"))
         card = Card()
         card.body().setSpacing(0)
         custom_row = QWidget()
@@ -573,11 +611,11 @@ class SettingsPage(QWidget):
                 "%d 条 · 关闭后不参与查词" % int(src.get("count", 0)),
                 controls,
             ))
-        lay.addWidget(card)
+        add_cat("local", card)
         self._refresh_custom_count()
 
         # ---- 发音
-        lay.addWidget(self._section_label("发音"))
+        add_cat("dict", self._section_label("发音"))
         card = Card()
         card.body().setSpacing(0)
         card.body().addWidget(SettingRow(
@@ -589,10 +627,10 @@ class SettingsPage(QWidget):
             "系统语音（中文优先 / 离线兜底）",
             "Windows 自带语音，中文直接朗读，英文在线不可用时兜底",
             self._switch("tts_system", card)))
-        lay.addWidget(card)
+        add_cat("dict", card)
 
         # ---- 数据与备份
-        lay.addWidget(self._section_label("数据与备份"))
+        add_cat("system", self._section_label("数据与备份"))
         card = Card()
         card.body().setSpacing(0)
         btn_row = QWidget()
@@ -625,10 +663,10 @@ class SettingsPage(QWidget):
             "在线查词/翻译时，当前词句会发送给所选在线服务；本地离线翻译不联网。",
             QLabel("本机优先"),
         ))
-        lay.addWidget(card)
+        add_cat("system", card)
 
         # ---- 外观
-        lay.addWidget(self._section_label("外观"))
+        add_cat("system", self._section_label("外观"))
         card = Card()
         card.body().setSpacing(0)
         seg_host = QWidget()
@@ -651,8 +689,9 @@ class SettingsPage(QWidget):
             seg.addWidget(b)
         self._seg_styles()
         card.body().addWidget(SettingRow("主题", "浅色 / 深色 / 跟随系统", seg_host))
-        lay.addWidget(card)
-        self._build_system_and_data(lay)
+        add_cat("system", card)
+        self._build_system_and_data(lay, add_cat)
+        self._apply_category_visibility()
 
     def _seg_styles(self):
         self.seg_host.setStyleSheet(
@@ -663,6 +702,7 @@ class SettingsPage(QWidget):
 
     def on_theme_changed(self):
         self._seg_styles()
+        self._style_cat_tabs()
         try:
             for b in self.theme_group.buttons():
                 b.setIcon(icons.svg_icon(
@@ -670,6 +710,30 @@ class SettingsPage(QWidget):
                     theme["sub"], 15))
         except Exception:
             pass
+
+    def _style_cat_tabs(self):
+        for code, b in self._cat_buttons.items():
+            active = self._active_cat == code
+            b.setStyleSheet(
+                f"QPushButton{{border:1px solid {theme['border']};border-radius:14px;padding:5px 14px;"
+                f"background:{theme['accent'] if active else theme['surface2']};"
+                f"color:{theme['accentText'] if active else theme['sub']};font-size:12px;font-weight:600;}}"
+                f"QPushButton:hover{{border-color:{theme['accent']};}}"
+            )
+
+    def _set_category(self, cat: str):
+        self._active_cat = cat
+        win = getattr(self.app, "window", None)
+        if win is not None:
+            win._settings_tab = cat
+        self._style_cat_tabs()
+        self._apply_category_visibility()
+
+    def _apply_category_visibility(self):
+        for cat, widgets in self._cat_widgets.items():
+            show = self._active_cat == "all" or self._active_cat == cat
+            for w in widgets:
+                w.setVisible(show)
 
     def _secret_edit(self, key: str, placeholder: str, width: int = 300):
         host = QWidget()
@@ -694,8 +758,9 @@ class SettingsPage(QWidget):
         lay.addWidget(eye)
         return host, edit
 
-    def _build_system_and_data(self, lay):
-        lay.addWidget(self._section_label("启动与系统"))
+    def _build_system_and_data(self, lay, add_cat=None):
+        put = add_cat or (lambda _cat, w: lay.addWidget(w))
+        put("system", self._section_label("启动与系统"))
         card = Card()
         card.body().setSpacing(0)
         self.autostart_switch = self._switch("autostart", card, self._autostart_changed)
@@ -734,9 +799,9 @@ class SettingsPage(QWidget):
         card.body().addWidget(SettingRow(
             "关闭窗口时最小化到托盘", "关闭主窗口但不退出，悬浮球和划词继续工作",
             self._switch("close_to_tray", card)))
-        lay.addWidget(card)
+        put("system", card)
 
-        lay.addWidget(self._section_label("数据"))
+        put("system", self._section_label("数据"))
         card = Card()
         card.body().setSpacing(0)
         path_row = QWidget()
@@ -776,7 +841,7 @@ class SettingsPage(QWidget):
             f"{stats['words']:,}", f"{stats['cedict']:,}", f"{stats['synsets']:,}"
         )
         card.body().addWidget(SettingRow("离线词典", info, label("就绪" if stats["ready"] else "缺失", "ok" if stats["ready"] else "error")))
-        lay.addWidget(card)
+        put("system", card)
 
         lay.addWidget(label("划词词典 v%s · Python + PySide6 · 离线数据来自 ECDICT / CC-CEDICT / WordNet" % self.app.version, "faint"))
         lay.addStretch(1)
@@ -806,6 +871,7 @@ class SettingsPage(QWidget):
             ("selection_in_terminals", False),
             ("restore_clipboard", True),
             ("bubble_timeout_s", 8),
+            ("global_hotkey", "Ctrl+Alt+Q"),
         ):
             self._set(key, value)
         QTimer.singleShot(0, self.app.window.refresh_settings)
@@ -830,6 +896,10 @@ class SettingsPage(QWidget):
         q = (text or "").strip()
         if not q:
             return
+        if self._active_cat != "all":
+            self._set_category("all")
+            if "all" in self._cat_buttons:
+                self._cat_buttons["all"].setChecked(True)
         low = q.lower()
         for lb in self.findChildren(QLabel):
             try:
@@ -1255,7 +1325,7 @@ class SettingsPage(QWidget):
     def _reset_source_order(self):
         defaults = ["ecdict", "local", "wordnet", "collins", "youdao", "merriam"]
         self._set("source_order", defaults)
-        self._set("right_order", ["phrs", "web", "forms", "synonyms", "frequency"])
+        self._set("right_order", ["rel_words", "phrs", "web", "forms", "synonyms", "frequency"])
         self._set("bubble_order", ["local", "ecdict", "wordnet", "youdao"])
         self.app.window.search_page.rerender()
         QTimer.singleShot(0, self.app.window.refresh_settings)
@@ -1277,7 +1347,7 @@ class SettingsPage(QWidget):
         QTimer.singleShot(0, self.app.window.refresh_settings)
 
     def _move_right_order(self, key: str, delta: int):
-        defaults = ["phrs", "web", "forms", "synonyms", "frequency"]
+        defaults = ["rel_words", "phrs", "web", "forms", "synonyms", "frequency"]
         order = [k for k in (self.s.get("right_order") or []) if k in defaults]
         for k in defaults:
             if k not in order:

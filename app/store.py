@@ -165,6 +165,23 @@ class Store:
             self.con.execute("DELETE FROM wordbook WHERE word=?", (word,))
             self.con.commit()
 
+    def update_word_note(self, word: str, note: str):
+        with self._lock:
+            self.con.execute(
+                "UPDATE wordbook SET note=? WHERE word=?",
+                ((note or "").strip()[:500], word),
+            )
+            self.con.commit()
+
+    @staticmethod
+    def word_status(row: dict, now: float | None = None) -> str:
+        ts_now = time.time() if now is None else now
+        if int(row.get("due") or 0) <= ts_now:
+            return "due"
+        if int(row.get("fsrs_state") or 0) == 2 and float(row.get("stability") or 0) >= 21:
+            return "mastered"
+        return "learning"
+
     def has_word(self, word: str) -> bool:
         with self._lock:
             return (
@@ -372,10 +389,16 @@ class Store:
     def due_words(self, limit: int = 50):
         now = int(time.time())
         with self._lock:
-            rows = self.con.execute(
-                "SELECT * FROM wordbook WHERE due<=? ORDER BY due, ts LIMIT ?",
-                (now, limit),
-            ).fetchall()
+            if limit <= 0:
+                rows = self.con.execute(
+                    "SELECT * FROM wordbook WHERE due<=? ORDER BY due, ts",
+                    (now,),
+                ).fetchall()
+            else:
+                rows = self.con.execute(
+                    "SELECT * FROM wordbook WHERE due<=? ORDER BY due, ts LIMIT ?",
+                    (now, limit),
+                ).fetchall()
         return [dict(r) for r in rows]
 
     def _card_from_row(self, row) -> Card:
